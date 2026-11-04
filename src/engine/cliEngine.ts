@@ -44,9 +44,16 @@ export {
   resolveTarget,
   resolveHostOrDomain,
 };
+export {
+  analyzeBlastRadius,
+  generateBlastRadiusCliReport,
+} from './blastRadiusEngine';
+export type { BlastRadiusImpact, BlastSeverity } from './blastRadiusEngine';
+
 
 import { CliSession } from './cli/cliTypes';
 import { applyCliOutputFilter, appendDeviceLog } from './cli/cliUtils';
+import { generateBlastRadiusCliReport } from './blastRadiusEngine';
 import { handleShowCommands } from './cli/cliShowCommands';
 import { handleConfigGlobalCommand } from './cli/modes/cliConfigGlobalMode';
 import { handleConfigIfCommand } from './cli/modes/cliConfigIfMode';
@@ -183,6 +190,22 @@ export function executeCliCommand(
   const easterEggResult = handleCliEasterEggs(line);
   if (easterEggResult !== null) {
     return { output: easterEggResult, newSession };
+  }
+
+  // Predictive Blast Radius CLI Radar command
+  const lowerLine = line.toLowerCase();
+  if (
+    lowerLine === 'blast-radius' ||
+    lowerLine === 'halo' ||
+    lowerLine === 'show blast-radius' ||
+    lowerLine === 'sh blast-radius' ||
+    lowerLine === 'show halo' ||
+    lowerLine === 'sh halo'
+  ) {
+    return {
+      output: generateBlastRadiusCliReport(device, allDevices, allLinks),
+      newSession,
+    };
   }
 
   // Navigation commands across modes

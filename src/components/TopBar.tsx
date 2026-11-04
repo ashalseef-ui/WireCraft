@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 import { WireCraftLogo } from './WireCraftLogo';
+import { BlastRadiusImpact } from '../engine/cliEngine';
 
 interface TopBarProps {
   canUndo: boolean;
@@ -69,6 +70,8 @@ interface TopBarProps {
   onOpenCommands?: () => void;
   onOpenLivingNetwork?: () => void;
   isLivingNetworkActive?: boolean;
+  activeBlastRadius?: BlastRadiusImpact | null;
+  onTriggerBlastRadiusDemo?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -107,6 +110,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenCommands,
   onOpenLivingNetwork,
   isLivingNetworkActive = false,
+  activeBlastRadius = null,
+  onTriggerBlastRadiusDemo,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [activeDropdown, setActiveDropdown] = useState<'file' | 'tools' | 'ai' | null>(null);
@@ -324,6 +329,37 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </button>
           )}
+
+          {/* Blast Radius CLI Halo Radar Button */}
+          <button
+            onClick={() => {
+              if (onTriggerBlastRadiusDemo) onTriggerBlastRadiusDemo();
+            }}
+            className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+              activeBlastRadius
+                ? activeBlastRadius.severity === 'critical'
+                  ? 'bg-rose-500/25 text-rose-300 border border-rose-500/50 shadow-sm animate-pulse'
+                  : 'bg-amber-500/25 text-amber-300 border border-amber-500/50 shadow-sm animate-pulse'
+                : 'text-slate-300 hover:text-white hover:bg-white/5'
+            }`}
+            title={
+              activeBlastRadius
+                ? `Active CLI Blast Radius: ${activeBlastRadius.severity.toUpperCase()} (${activeBlastRadius.summary})`
+                : 'Blast Radius CLI Halo: Predictive Radar Active (Click to preview/demo)'
+            }
+          >
+            <Zap className={`w-3.5 h-3.5 ${activeBlastRadius ? 'text-rose-400' : 'text-sky-400'}`} />
+            <span className="hidden xl:inline">CLI Halo</span>
+            {activeBlastRadius && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  activeBlastRadius.severity === 'critical'
+                    ? 'bg-rose-400'
+                    : 'bg-amber-400'
+                } animate-ping`}
+              />
+            )}
+          </button>
 
           {/* Chaos Battle */}
           {onOpenChaos && (

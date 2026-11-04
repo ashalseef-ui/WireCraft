@@ -43,6 +43,7 @@ import { LivingNetworkPanel } from './components/LivingNetworkPanel';
 import { livingNetworkEngine, LivingNetworkState, TrafficType } from './engine/livingNetworkEngine';
 import { audioEngine } from './utils/audioEffects';
 import { workerBridge } from './engine/workerBridge';
+import { BlastRadiusImpact, analyzeBlastRadius } from './engine/cliEngine';
 import { IncidentScenario } from './data/incidentScenarios';
 import { X, Flame, CheckCircle2 } from 'lucide-react';
 
@@ -134,6 +135,45 @@ export default function App() {
   const [showLivingNetworkPanel, setShowLivingNetworkPanel] = useState<boolean>(false);
   const [livingNetState, setLivingNetState] = useState<LivingNetworkState>(() => livingNetworkEngine.getState());
   const [isAudioMuted, setIsAudioMuted] = useState<boolean>(() => audioEngine.getMuted());
+  const [activeBlastRadius, setActiveBlastRadius] = useState<BlastRadiusImpact | null>(null);
+
+  // Toggle demo/preview blast radius when clicking TopBar Halo radar button
+  const handleTriggerBlastRadiusDemo = useCallback(() => {
+    if (activeBlastRadius) {
+      setActiveBlastRadius(null);
+      return;
+    }
+    const targetDev =
+      devices.find(
+        (d) =>
+          (d.type === 'router' || d.type === 'switch' || d.type === 'l3switch') &&
+          links.some((l) => l.fromDevice === d.id || l.toDevice === d.id)
+      ) || devices[0];
+
+    if (!targetDev) return;
+
+    const ifaces = Object.keys(targetDev.config.interfaces || {});
+    const ifaceName = ifaces[0] || 'GigabitEthernet0/0';
+
+    const demoSession = {
+      mode: 'config-if' as const,
+      currentInterface: ifaceName,
+      history: [],
+      historyIndex: -1,
+    };
+
+    const simulated = analyzeBlastRadius(
+      targetDev,
+      demoSession,
+      'shutdown',
+      devices,
+      links
+    );
+
+    if (simulated) {
+      setActiveBlastRadius(simulated);
+    }
+  }, [activeBlastRadius, devices, links]);
 
   // Living Network periodic simulation tick loop
   useEffect(() => {
@@ -955,6 +995,8 @@ export default function App() {
         onOpenGremlin={() => setShowGremlinWidget((prev) => !prev)}
         onOpenLivingNetwork={() => setShowLivingNetworkPanel((prev) => !prev)}
         isLivingNetworkActive={livingNetState.enabled}
+        activeBlastRadius={activeBlastRadius}
+        onTriggerBlastRadiusDemo={handleTriggerBlastRadiusDemo}
         isMuted={isAudioMuted}
         onToggleMute={() => {
           const next = audioEngine.toggleMute();
@@ -1064,6 +1106,8 @@ export default function App() {
           stpState={stpState}
           currentSimStep={currentSimStep}
           livingNetworkState={livingNetState}
+          activeBlastRadius={activeBlastRadius}
+          onDismissBlastRadius={() => setActiveBlastRadius(null)}
           onSelectDevice={setSelectedDeviceId}
           onSelectLink={setSelectedLinkId}
           onMoveDevice={handleMoveDevice}
@@ -1122,6 +1166,7 @@ export default function App() {
               onUpdateDeviceConfig={handleUpdateDeviceConfig}
               onRunPingSim={handleRunPingSim}
               onRunDhcpSim={handleRunDhcpSim}
+              onBlastRadiusChange={setActiveBlastRadius}
             />
           );
         })}

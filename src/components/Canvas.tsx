@@ -19,6 +19,9 @@ import {
 
 import { DeviceFrontPanel } from './DeviceFrontPanel';
 import { CanvasLinksOverlay } from './canvas/CanvasLinksOverlay';
+import { BlastRadiusOverlay } from './canvas/BlastRadiusOverlay';
+import { BlastRadiusHud } from './canvas/BlastRadiusHud';
+import { BlastRadiusImpact } from '../engine/cliEngine';
 
 interface CanvasProps {
   devices: Device[];
@@ -39,6 +42,8 @@ interface CanvasProps {
   onCancelCabling: () => void;
   onDeleteSelected: () => void;
   onToggleLinkState?: (linkId: string) => void;
+  activeBlastRadius?: BlastRadiusImpact | null;
+  onDismissBlastRadius?: () => void;
 }
 
 export const Canvas: React.FC<CanvasProps> = ({
@@ -60,6 +65,8 @@ export const Canvas: React.FC<CanvasProps> = ({
   onCancelCabling,
   onDeleteSelected,
   onToggleLinkState,
+  activeBlastRadius,
+  onDismissBlastRadius,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
@@ -436,6 +443,15 @@ export const Canvas: React.FC<CanvasProps> = ({
           onSelectLink={onSelectLink}
           onSelectDevice={onSelectDevice}
         />
+
+        {/* Real-Time Blast Radius Holographic Radar Halo Layer */}
+        {activeBlastRadius && (
+          <BlastRadiusOverlay
+            impact={activeBlastRadius}
+            devices={devices}
+            links={links}
+          />
+        )}
       </svg>
 
       {/* HTML Layer for Device Cards */}
@@ -839,6 +855,16 @@ export const Canvas: React.FC<CanvasProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Real-Time Blast Radius Tactical Glass HUD */}
+      {activeBlastRadius && activeBlastRadius.severity !== 'safe' && (
+        <BlastRadiusHud
+          impact={activeBlastRadius}
+          devices={devices}
+          onDismiss={() => onDismissBlastRadius && onDismissBlastRadius()}
+          onFocusDevice={(id) => onSelectDevice(id)}
+        />
       )}
 
       {/* Zoom / Viewport HUD Controls - Sleek Horizontal Glass Bar */}

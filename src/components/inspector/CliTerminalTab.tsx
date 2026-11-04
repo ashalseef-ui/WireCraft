@@ -1,12 +1,31 @@
-import React from 'react';
-import { Device, DeviceConfig, NetworkOsType } from '../../types/network';
-import { CliSession, getPrompt, generateRunningConfig } from '../../engine/cliEngine';
+import { Device, DeviceConfig, NetworkOsType, Link } from '../../types/network';
+import {
+  CliSession,
+  getPrompt,
+  generateRunningConfig,
+  generateBlastRadiusCliReport,
+  BlastRadiusImpact,
+} from '../../engine/cliEngine';
 import { VENDOR_OS_PROFILES } from '../../engine/cli/multiVendorEngines';
-import { Tv, Sparkles, BookOpen, Copy, Trash2, Loader2, X } from 'lucide-react';
+import {
+  Tv,
+  Sparkles,
+  BookOpen,
+  Copy,
+  Trash2,
+  Loader2,
+  X,
+  Flame,
+  Radio,
+  AlertTriangle,
+} from 'lucide-react';
 
 interface CliTerminalTabProps {
   device: Device;
   cliSession: CliSession;
+  allDevices?: Device[];
+  allLinks?: Link[];
+  activeBlastRadius?: BlastRadiusImpact | null;
   terminalThemeMode: 'vendor' | 'matrix' | 'amber' | 'cyber' | 'c64';
   setTerminalThemeMode: (mode: 'vendor' | 'matrix' | 'amber' | 'cyber' | 'c64') => void;
   showScanlines: boolean;
@@ -30,6 +49,9 @@ interface CliTerminalTabProps {
 export const CliTerminalTab: React.FC<CliTerminalTabProps> = ({
   device,
   cliSession,
+  allDevices = [],
+  allLinks = [],
+  activeBlastRadius = null,
   terminalThemeMode,
   setTerminalThemeMode,
   showScanlines,
@@ -187,6 +209,22 @@ export const CliTerminalTab: React.FC<CliTerminalTabProps> = ({
           <button
             onClick={(e) => {
               e.stopPropagation();
+              setTerminalOutput((prev) => [
+                ...prev,
+                generateBlastRadiusCliReport(device, allDevices, allLinks),
+                '',
+              ]);
+            }}
+            className="px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-[10px] font-bold flex items-center gap-1 border border-rose-500/40 cursor-pointer"
+            title="Run Live Predictive Blast Radius Audit"
+          >
+            <Flame className="w-3 h-3 text-rose-400" />
+            Blast Radius
+          </button>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
               const cfg = generateRunningConfig(device);
               navigator.clipboard.writeText(cfg);
             }}
@@ -241,8 +279,52 @@ export const CliTerminalTab: React.FC<CliTerminalTabProps> = ({
         <div ref={terminalEndRef} />
       </div>
 
+      {/* Real-Time Predictive Blast Radius CLI Halo Strip */}
+      {activeBlastRadius && activeBlastRadius.severity !== 'safe' && (
+        <div
+          className={`mt-2 mb-1 px-2.5 py-1.5 rounded-lg border flex items-center justify-between text-[11px] font-sans shadow-lg animate-in fade-in slide-in-from-bottom-1 ${
+            activeBlastRadius.severity === 'critical'
+              ? 'bg-rose-950/85 border-rose-500/70 text-rose-200 shadow-rose-950/40'
+              : activeBlastRadius.severity === 'high'
+              ? 'bg-amber-950/85 border-amber-500/70 text-amber-200 shadow-amber-950/40'
+              : 'bg-sky-950/85 border-sky-500/70 text-sky-200 shadow-sky-950/40'
+          }`}
+        >
+          <div className="flex items-center gap-2 truncate">
+            <span className="flex h-2.5 w-2.5 relative shrink-0">
+              <span
+                className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                  activeBlastRadius.severity === 'critical'
+                    ? 'bg-rose-400'
+                    : 'bg-amber-400'
+                }`}
+              />
+              <span
+                className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                  activeBlastRadius.severity === 'critical'
+                    ? 'bg-rose-500'
+                    : 'bg-amber-500'
+                }`}
+              />
+            </span>
+            <span className="font-extrabold uppercase font-mono text-[10px] tracking-tight">
+              ⚡ Blast Radius ({activeBlastRadius.severity}):
+            </span>
+            <span className="truncate font-medium">
+              {activeBlastRadius.summary}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0 ml-2 font-mono text-[9px]">
+            <span className="px-1.5 py-0.5 rounded bg-black/40 border border-slate-700/60 text-slate-300">
+              Halo Casting Active
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Input Line with Realistic Multi-Vendor Prompt */}
-      <form onSubmit={onSubmit} className="flex items-center mt-2 pt-1 border-t border-slate-900">
+      <form onSubmit={onSubmit} className="flex items-center mt-1 pt-1 border-t border-slate-900">
         <span className={`${theme.prompt} font-bold mr-1.5 select-none whitespace-pre`}>
           {getPrompt(device, cliSession)}
         </span>

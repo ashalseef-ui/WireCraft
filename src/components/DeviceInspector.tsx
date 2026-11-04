@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Device,
   DeviceConfig,
@@ -13,6 +13,8 @@ import {
   getPrompt,
   CliSession,
   generateRunningConfig,
+  analyzeBlastRadius,
+  BlastRadiusImpact,
 } from '../engine/cliEngine';
 import { VENDOR_OS_PROFILES } from '../engine/cli/multiVendorEngines';
 import {
@@ -57,6 +59,7 @@ interface DeviceInspectorProps {
   onUpdateDeviceConfig: (deviceId: string, config: DeviceConfig) => void;
   onRunPingSim: (srcDeviceId: string, dstIp: string) => void;
   onRunDhcpSim: (clientDeviceId: string) => void;
+  onBlastRadiusChange?: (impact: BlastRadiusImpact | null) => void;
 }
 
 export const DeviceInspector: React.FC<DeviceInspectorProps> = ({
@@ -69,6 +72,7 @@ export const DeviceInspector: React.FC<DeviceInspectorProps> = ({
   onUpdateDeviceConfig,
   onRunPingSim,
   onRunDhcpSim,
+  onBlastRadiusChange,
 }) => {
   const spec = DEVICE_SPECS[device.type];
   const isSwitchDevice =
@@ -146,6 +150,26 @@ export const DeviceInspector: React.FC<DeviceInspectorProps> = ({
   const [isCommandReferenceOpen, setIsCommandReferenceOpen] = useState(false);
   const terminalEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Real-Time Predictive Blast Radius Engine Calculation
+  const blastRadiusImpact = useMemo(() => {
+    if (!cliInput || activeTab !== 'cli') return null;
+    return analyzeBlastRadius(device, cliSession, cliInput, allDevices, allLinks);
+  }, [device, cliSession, cliInput, allDevices, allLinks, activeTab]);
+
+  useEffect(() => {
+    if (onBlastRadiusChange) {
+      onBlastRadiusChange(blastRadiusImpact);
+    }
+  }, [blastRadiusImpact, onBlastRadiusChange]);
+
+  useEffect(() => {
+    return () => {
+      if (onBlastRadiusChange) {
+        onBlastRadiusChange(null);
+      }
+    };
+  }, [onBlastRadiusChange]);
 
   // Auto-scroll terminal
   useEffect(() => {
@@ -826,6 +850,9 @@ export const DeviceInspector: React.FC<DeviceInspectorProps> = ({
           <CliTerminalTab
             device={device}
             cliSession={cliSession}
+            allDevices={allDevices}
+            allLinks={allLinks}
+            activeBlastRadius={blastRadiusImpact}
             terminalThemeMode={terminalThemeMode}
             setTerminalThemeMode={setTerminalThemeMode}
             showScanlines={showScanlines}

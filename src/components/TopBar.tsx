@@ -9,7 +9,6 @@ import {
   Redo2,
   Grid,
   ShieldAlert,
-  FileText,
   ChevronDown,
   Scale,
   Wand2,
@@ -23,16 +22,26 @@ import {
   FolderOpen,
   Save,
   Plus,
-  HelpCircle,
   Cpu,
   PanelLeftClose,
   PanelLeft,
   Download,
   Camera,
+  Rocket,
+  Globe,
+  Server,
+  Shield,
+  Activity,
+  Code2,
+  Network,
+  Share2,
+  Compass,
+  LayoutGrid,
 } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 import { WireCraftLogo } from './WireCraftLogo';
 import { BlastRadiusImpact } from '../engine/cliEngine';
+import { ArchitecturePattern } from '../utils/topologyAutoArchitect';
 
 interface TopBarProps {
   canUndo: boolean;
@@ -72,6 +81,17 @@ interface TopBarProps {
   isLivingNetworkActive?: boolean;
   activeBlastRadius?: BlastRadiusImpact | null;
   onTriggerBlastRadiusDemo?: () => void;
+  hasUnsavedChanges?: boolean;
+  promptOnUnsaved?: boolean;
+  onTogglePromptOnUnsaved?: (enabled: boolean) => void;
+  onOpenElonAutopilot?: () => void;
+  onOpenInterplanetary?: () => void;
+  onOpenEvpnFabric?: () => void;
+  onOpenNextGenSuite?: () => void;
+  onOpenNetDevOps?: () => void;
+  onExportPcap?: () => void;
+  onOpenBgpFabric?: () => void;
+  onApplyArchitectureLayout?: (pattern: ArchitecturePattern) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -112,9 +132,22 @@ export const TopBar: React.FC<TopBarProps> = ({
   isLivingNetworkActive = false,
   activeBlastRadius = null,
   onTriggerBlastRadiusDemo,
+  hasUnsavedChanges = false,
+  promptOnUnsaved = true,
+  onTogglePromptOnUnsaved,
+  onOpenElonAutopilot,
+  onOpenInterplanetary,
+  onOpenEvpnFabric,
+  onOpenNextGenSuite,
+  onOpenNetDevOps,
+  onExportPcap,
+  onOpenBgpFabric,
+  onApplyArchitectureLayout,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [activeDropdown, setActiveDropdown] = useState<'file' | 'tools' | 'ai' | null>(null);
+  const [activeDropdown, setActiveDropdown] = useState<
+    'file' | 'tools' | 'engines' | 'practice' | 'ai' | null
+  >(null);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -131,7 +164,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [activeDropdown]);
 
   return (
-    <header className="h-10 bg-slate-950/95 backdrop-blur-xl border-b border-white/5 px-2.5 flex items-center justify-between select-none z-30 shrink-0">
+    <header className="h-10 bg-slate-950/95 backdrop-blur-xl border-b border-white/10 px-3 flex items-center justify-between select-none z-30 shrink-0 gap-4">
       <input
         type="file"
         ref={fileInputRef}
@@ -144,13 +177,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         className="hidden"
       />
 
-      {/* ZONE 1: BRAND, SIDEBAR TOGGLE & FILE ACTIONS */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      {/* ZONE 1: BRAND WORDMARK & PALETTE TOGGLE */}
+      <div className="flex items-center gap-2 shrink-0">
         {onToggleSidebar && (
-          <Tooltip content={isSidebarOpen ? 'Hide Hardware Palette' : 'Show Hardware Palette'}>
+          <Tooltip content={isSidebarOpen ? 'Collapse Palette' : 'Expand Palette'}>
             <button
               onClick={onToggleSidebar}
-              className="p-1.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/5 transition-colors cursor-pointer"
+              className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
             >
               {isSidebarOpen ? (
                 <PanelLeftClose className="w-4 h-4" />
@@ -161,265 +194,165 @@ export const TopBar: React.FC<TopBarProps> = ({
           </Tooltip>
         )}
 
-        <div className="flex items-center gap-2 pl-1 pr-2.5 border-r border-white/10">
+        <div className="flex items-center gap-2 pr-2 border-r border-slate-800">
           <WireCraftLogo size="sm" />
-          <span className="text-xs font-bold tracking-tight text-white font-mono">WireCraft</span>
-          <span className="text-[10px] text-slate-500 font-mono">2.4</span>
+          <span className="text-xs font-bold text-white tracking-tight font-mono whitespace-nowrap">
+            WireCraft
+          </span>
+          <span className="text-[10px] text-slate-500 font-mono">v2.5</span>
         </div>
+      </div>
 
-        {/* File Dropdown */}
+      {/* ZONE 2: CATEGORIZED DROPDOWN ACTION HUBS */}
+      <nav className="flex items-center gap-1.5 shrink-0 overflow-x-auto no-scrollbar">
+        {/* Hub 1: File & Workspace */}
         <div className="relative dropdown-container">
           <button
             onClick={(e) => {
               e.stopPropagation();
               setActiveDropdown(activeDropdown === 'file' ? null : 'file');
             }}
-            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
               activeDropdown === 'file'
                 ? 'bg-slate-800 text-white'
-                : 'text-slate-300 hover:text-white hover:bg-slate-900'
+                : 'text-slate-300 hover:text-white hover:bg-white/5'
             }`}
           >
             <span>File</span>
-            <ChevronDown className="w-3 h-3 text-slate-500" />
+            {hasUnsavedChanges && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+            )}
+            <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>
 
           {activeDropdown === 'file' && (
-            <div className="absolute top-full left-0 mt-1.5 w-48 bg-slate-900 border border-slate-700/80 rounded-xl shadow-2xl py-1 z-50 animate-in fade-in zoom-in-95 duration-100">
+            <div className="absolute top-full left-0 mt-1.5 w-56 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
+              <div className="px-3 py-1 border-b border-slate-800 flex items-center justify-between text-[10px] font-mono text-slate-400">
+                <span>Workspace:</span>
+                <span className={hasUnsavedChanges ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold'}>
+                  {hasUnsavedChanges ? '● Unsaved' : '✓ Saved'}
+                </span>
+              </div>
+
               <button
                 onClick={() => {
                   window.location.reload();
                   setActiveDropdown(null);
                 }}
-                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5 text-slate-400" />
-                <span>New Blank Lab</span>
+                <span>New Blank Workspace</span>
               </button>
+
               <button
                 onClick={() => {
                   fileInputRef.current?.click();
                   setActiveDropdown(null);
                 }}
-                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
               >
                 <FolderOpen className="w-3.5 h-3.5 text-slate-400" />
                 <span>Open / Import JSON</span>
               </button>
+
               <button
                 onClick={() => {
                   onExportLab();
                   setActiveDropdown(null);
                 }}
-                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center justify-between cursor-pointer"
               >
-                <Save className="w-3.5 h-3.5 text-slate-400" />
-                <span>Save / Export JSON</span>
+                <div className="flex items-center gap-2">
+                  <Save className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Save / Export JSON</span>
+                </div>
+                <span className="text-[10px] font-mono text-slate-500">Ctrl+S</span>
               </button>
+
               {onExportSvg && (
                 <button
                   onClick={() => {
                     onExportSvg();
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                  className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-sky-400" />
                   <span>Export Diagram (SVG)</span>
                 </button>
               )}
+
               <div className="my-1 border-t border-slate-800" />
+
               <button
                 onClick={() => {
                   onOpenPresets();
                   setActiveDropdown(null);
                 }}
-                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
               >
                 <LayoutTemplate className="w-3.5 h-3.5 text-sky-400" />
-                <span>Sample Topologies</span>
+                <span>Sample Topologies & Presets</span>
               </button>
+
+              {onTogglePromptOnUnsaved && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePromptOnUnsaved(!promptOnUnsaved);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center justify-between cursor-pointer"
+                >
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Prompt Unsaved Data</span>
+                  </div>
+                  <span className={`text-[9px] font-mono px-1 rounded ${promptOnUnsaved ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                    {promptOnUnsaved ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              )}
             </div>
           )}
         </div>
 
-        {/* Undo / Redo */}
-        <div className="flex items-center gap-0.5 border-l border-slate-800/80 pl-2">
-          <Tooltip content="Undo (Ctrl+Z)">
-            <button
-              onClick={onUndo}
-              disabled={!canUndo}
-              className={`p-1 rounded-md text-slate-400 transition-colors ${
-                canUndo ? 'hover:text-white hover:bg-slate-800 cursor-pointer' : 'opacity-30 cursor-not-allowed'
-              }`}
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip content="Redo (Ctrl+Y)">
-            <button
-              onClick={onRedo}
-              disabled={!canRedo}
-              className={`p-1 rounded-md text-slate-400 transition-colors ${
-                canRedo ? 'hover:text-white hover:bg-slate-800 cursor-pointer' : 'opacity-30 cursor-not-allowed'
-              }`}
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-            </button>
-          </Tooltip>
-        </div>
-      </div>
-
-      {/* ZONE 2: SEGMENTED WORKSPACE MODES & SUITE MENUS */}
-      <div className="flex items-center gap-1.5">
-        {/* Sleek Segmented Modes Bar */}
-        <div className="flex items-center bg-white/[0.04] p-0.5 rounded-lg border border-white/5">
-          {/* Guided Labs */}
-          <button
-            onClick={onToggleLabHud || onOpenLabs}
-            className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-              activeLabTitle
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
-            <span className="hidden sm:inline">
-              {activeLabTitle ? `${activeLabTitle.replace(/^\d+\.\s*/, '').slice(0, 14)}...` : 'Guided Labs'}
-            </span>
-            {activeLabTitle ? (
-              <span className="text-[10px] font-mono px-1 py-0.2 rounded bg-black/40 text-indigo-200">
-                {activeLabScore}%
-              </span>
-            ) : (
-              <span className="text-[10px] font-mono text-slate-500">10</span>
-            )}
-          </button>
-
-          {/* NOC Incidents */}
-          <button
-            onClick={onOpenNoc}
-            className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-              activeIncidentTitle
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden md:inline">NOC Triage</span>
-            {activeIncidentTitle && (
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
-            )}
-          </button>
-
-          {/* Living Network Generator & Heatmap */}
-          {onOpenLivingNetwork && (
-            <button
-              onClick={onOpenLivingNetwork}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-                isLivingNetworkActive
-                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <Flame className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-              <span className="hidden lg:inline">Living Network</span>
-              {isLivingNetworkActive && (
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
-              )}
-            </button>
-          )}
-
-          {/* Blast Radius CLI Halo Radar Button */}
-          <button
-            onClick={() => {
-              if (onTriggerBlastRadiusDemo) onTriggerBlastRadiusDemo();
-            }}
-            className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-              activeBlastRadius
-                ? activeBlastRadius.severity === 'critical'
-                  ? 'bg-rose-500/25 text-rose-300 border border-rose-500/50 shadow-sm animate-pulse'
-                  : 'bg-amber-500/25 text-amber-300 border border-amber-500/50 shadow-sm animate-pulse'
-                : 'text-slate-300 hover:text-white hover:bg-white/5'
-            }`}
-            title={
-              activeBlastRadius
-                ? `Active CLI Blast Radius: ${activeBlastRadius.severity.toUpperCase()} (${activeBlastRadius.summary})`
-                : 'Blast Radius CLI Halo: Predictive Radar Active (Click to preview/demo)'
-            }
-          >
-            <Zap className={`w-3.5 h-3.5 ${activeBlastRadius ? 'text-rose-400' : 'text-sky-400'}`} />
-            <span className="hidden xl:inline">CLI Halo</span>
-            {activeBlastRadius && (
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  activeBlastRadius.severity === 'critical'
-                    ? 'bg-rose-400'
-                    : 'bg-amber-400'
-                } animate-ping`}
-              />
-            )}
-          </button>
-
-          {/* Chaos Battle */}
-          {onOpenChaos && (
-            <button
-              onClick={onOpenChaos}
-              className="px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/5 transition-all cursor-pointer"
-            >
-              <Flame className="w-3.5 h-3.5 text-orange-400" />
-              <span className="hidden lg:inline">Chaos Battle</span>
-            </button>
-          )}
-
-          {/* Speedrun Arena */}
-          {onOpenSpeedrun && (
-            <button
-              onClick={onOpenSpeedrun}
-              className="px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/5 transition-all cursor-pointer"
-            >
-              <Trophy className="w-3.5 h-3.5 text-yellow-400" />
-              <span className="hidden xl:inline">Speedrun</span>
-            </button>
-          )}
-        </div>
-
-        {/* Tools Dropdown */}
+        {/* Hub 2: Tools */}
         <div className="relative dropdown-container">
           <button
             onClick={(e) => {
               e.stopPropagation();
               setActiveDropdown(activeDropdown === 'tools' ? null : 'tools');
             }}
-            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1 border transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
               activeDropdown === 'tools'
-                ? 'bg-slate-800 border-white/10 text-white'
-                : 'bg-white/[0.02] border-white/5 text-slate-300 hover:bg-white/5 hover:text-white'
+                ? 'bg-slate-800 text-white'
+                : 'text-slate-300 hover:text-white hover:bg-white/5'
             }`}
           >
             <Binary className="w-3.5 h-3.5 text-sky-400" />
-            <span className="hidden md:inline">Tools</span>
+            <span>Tools</span>
             {simulationStepCount > 0 && (
               <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold">
                 {simulationStepCount}
               </span>
             )}
-            <ChevronDown className="w-3 h-3 text-slate-500" />
+            <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>
 
           {activeDropdown === 'tools' && (
-            <div className="absolute top-full left-0 mt-1.5 w-56 bg-slate-900 border border-slate-700/80 rounded-xl shadow-2xl py-1 z-50 animate-in fade-in zoom-in-95 duration-100">
+            <div className="absolute top-full left-0 mt-1.5 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
               <button
                 onClick={() => {
                   onOpenSubnetCalc();
                   setActiveDropdown(null);
                 }}
-                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
               >
                 <Binary className="w-4 h-4 text-sky-400 shrink-0" />
                 <div>
                   <div className="font-semibold">Subnet Calculator</div>
-                  <div className="text-[10px] text-slate-400">IPv4 VLSM, CIDR & wildcard helper</div>
+                  <div className="text-[10px] text-slate-400">IPv4 VLSM, CIDR & Wildcard calculations</div>
                 </div>
               </button>
 
@@ -428,19 +361,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onOpenPacketInspector();
                   setActiveDropdown(null);
                 }}
-                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
               >
                 <Layers className="w-4 h-4 text-amber-400 shrink-0" />
                 <div className="flex-1">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold">Packet Inspector</span>
                     {simulationStepCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-black text-[9px] font-bold">
+                      <span className="px-1.5 py-0.2 rounded bg-amber-500 text-black text-[9px] font-bold">
                         {simulationStepCount}
                       </span>
                     )}
                   </div>
-                  <div className="text-[10px] text-slate-400">Inspect frames, L3 headers & payloads</div>
+                  <div className="text-[10px] text-slate-400">Trace frame headers & payloads</div>
                 </div>
               </button>
 
@@ -450,12 +383,286 @@ export const TopBar: React.FC<TopBarProps> = ({
                     onOpenCommands();
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
                 >
                   <Terminal className="w-4 h-4 text-emerald-400 shrink-0" />
                   <div>
                     <div className="font-semibold">Multi-Vendor CLI Matrix</div>
-                    <div className="text-[10px] text-slate-400">Rosetta Stone: Cisco, Junos, Arista, VyOS</div>
+                    <div className="text-[10px] text-slate-400">Cisco, Junos, Arista, VyOS, MikroTik</div>
+                  </div>
+                </button>
+              )}
+
+              {onOpenNetDevOps && (
+                <button
+                  onClick={() => {
+                    onOpenNetDevOps();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Code2 className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Python NetDevOps Sandbox</div>
+                    <div className="text-[10px] text-slate-400">Automated Netmiko & RESTCONF engine</div>
+                  </div>
+                </button>
+              )}
+
+              {onExportPcap && (
+                <button
+                  onClick={() => {
+                    onExportPcap();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-sky-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Export Wireshark PCAP (.pcap)</div>
+                    <div className="text-[10px] text-slate-400">Native Libpcap binary capture export</div>
+                  </div>
+                </button>
+              )}
+
+              {onApplyArchitectureLayout && (
+                <>
+                  <div className="my-1 border-t border-slate-800" />
+                  <div className="px-3 py-1 text-[10px] font-mono text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                    <Compass className="w-3 h-3 text-emerald-400" />
+                    <span>Auto-Architect Layouts</span>
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      onApplyArchitectureLayout('spine-leaf');
+                      setActiveDropdown(null);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Network className="w-3.5 h-3.5 text-sky-400" />
+                    <div>
+                      <div className="font-medium">Clos Spine-Leaf Data Center</div>
+                      <div className="text-[9px] text-slate-400">Dual-tier Clos fabric alignment</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      onApplyArchitectureLayout('three-tier');
+                      setActiveDropdown(null);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                    <div>
+                      <div className="font-medium">Enterprise 3-Tier Campus</div>
+                      <div className="text-[9px] text-slate-400">Core ➔ Distribution ➔ Access</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      onApplyArchitectureLayout('wan-ring');
+                      setActiveDropdown(null);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-amber-400" />
+                    <div>
+                      <div className="font-medium">Symmetric WAN Ring Mesh</div>
+                      <div className="text-[9px] text-slate-400">Geometric circular ring topology</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      onApplyArchitectureLayout('grid-snap');
+                      setActiveDropdown(null);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5 text-emerald-400" />
+                    <div>
+                      <div className="font-medium">Engineering Grid Snap</div>
+                      <div className="text-[9px] text-slate-400">Orthogonal 200x170px auto-align</div>
+                    </div>
+                  </button>
+                </>
+              )}
+
+              <div className="my-1 border-t border-slate-800" />
+
+              <div className="px-3 py-1 text-[10px] font-mono text-slate-500 uppercase tracking-wider">
+                Window Management
+              </div>
+
+              <button
+                onClick={() => {
+                  onTileWindows();
+                  setActiveDropdown(null);
+                }}
+                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+              >
+                <Grid className="w-3.5 h-3.5 text-slate-400" />
+                <span>Tile Inspector Windows</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  onCascadeWindows();
+                  setActiveDropdown(null);
+                }}
+                className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-slate-400" />
+                <span>Cascade Inspector Windows</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Hub 3: Engines & Physics */}
+        <div className="relative dropdown-container">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveDropdown(activeDropdown === 'engines' ? null : 'engines');
+            }}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              activeDropdown === 'engines'
+                ? 'bg-slate-800 text-white'
+                : 'text-slate-300 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Rocket className="w-3.5 h-3.5 text-amber-400" />
+            <span>Engines & Physics</span>
+            {(isLivingNetworkActive || activeBlastRadius) && (
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+            )}
+            <ChevronDown className="w-3 h-3 text-slate-400" />
+          </button>
+
+          {activeDropdown === 'engines' && (
+            <div className="absolute top-full left-0 mt-1.5 w-64 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
+              {onOpenLivingNetwork && (
+                <button
+                  onClick={() => {
+                    onOpenLivingNetwork();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Flame className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <div className="flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">Living Network Generator</span>
+                      {isLivingNetworkActive && (
+                        <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-400">Autonomous traffic flows & heatmaps</div>
+                  </div>
+                </button>
+              )}
+
+              <button
+                onClick={() => {
+                  if (onTriggerBlastRadiusDemo) onTriggerBlastRadiusDemo();
+                  setActiveDropdown(null);
+                }}
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+              >
+                <Zap className="w-4 h-4 text-sky-400 shrink-0" />
+                <div className="flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">CLI Blast Radius Halo</span>
+                    {activeBlastRadius && (
+                      <span className="w-2 h-2 rounded-full bg-rose-400 animate-ping" />
+                    )}
+                  </div>
+                  <div className="text-[10px] text-slate-400">Predictive outage calculation radar</div>
+                </div>
+              </button>
+
+              <div className="my-1 border-t border-slate-800" />
+
+              {onOpenEvpnFabric && (
+                <button
+                  onClick={() => {
+                    onOpenEvpnFabric();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Server className="w-4 h-4 text-sky-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">EVPN-VXLAN & IPv6 Fabric</div>
+                    <div className="text-[10px] text-slate-400">Data Center Spine-Leaf & Anycast GW</div>
+                  </div>
+                </button>
+              )}
+
+              {onOpenBgpFabric && (
+                <button
+                  onClick={() => {
+                    onOpenBgpFabric();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Globe className="w-4 h-4 text-sky-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">BGP Path Vector & AS Fabric</div>
+                    <div className="text-[10px] text-slate-400">RFC 4271 multi-AS decision engine & RIB</div>
+                  </div>
+                </button>
+              )}
+
+              {onOpenElonAutopilot && (
+                <button
+                  onClick={() => {
+                    onOpenElonAutopilot();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Rocket className="w-4 h-4 text-amber-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Space Physics & Starlink</div>
+                    <div className="text-[10px] text-slate-400">Speed-of-light photon delay & Autopilot</div>
+                  </div>
+                </button>
+              )}
+
+              {onOpenInterplanetary && (
+                <button
+                  onClick={() => {
+                    onOpenInterplanetary();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Globe className="w-4 h-4 text-rose-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Earth-Mars Interplanetary</div>
+                    <div className="text-[10px] text-slate-400">DTN Store & Forward & Neuralink</div>
+                  </div>
+                </button>
+              )}
+
+              {onOpenNextGenSuite && (
+                <button
+                  onClick={() => {
+                    onOpenNextGenSuite();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Next-Gen Innovation Suite</div>
+                    <div className="text-[10px] text-slate-400">SRv6, eBPF XDP, QKD, RoCEv2, Wi-Fi 7</div>
                   </div>
                 </button>
               )}
@@ -463,38 +670,130 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* AI Suite Dropdown */}
+        {/* Hub 4: Practice & Arenas */}
+        <div className="relative dropdown-container">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveDropdown(activeDropdown === 'practice' ? null : 'practice');
+            }}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              activeDropdown === 'practice'
+                ? 'bg-slate-800 text-white'
+                : 'text-slate-300 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Trophy className="w-3.5 h-3.5 text-yellow-400" />
+            <span>Practice & Labs</span>
+            {activeLabTitle && (
+              <span className="px-1 py-0.2 rounded bg-indigo-600 text-white text-[9px] font-mono font-bold">
+                {activeLabScore}%
+              </span>
+            )}
+            <ChevronDown className="w-3 h-3 text-slate-400" />
+          </button>
+
+          {activeDropdown === 'practice' && (
+            <div className="absolute top-full left-0 mt-1.5 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
+              <button
+                onClick={() => {
+                  if (onToggleLabHud) onToggleLabHud();
+                  else onOpenLabs();
+                  setActiveDropdown(null);
+                }}
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 text-indigo-400 shrink-0" />
+                <div className="flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">Guided Practice Labs</span>
+                    <span className="text-[10px] font-mono text-slate-400">10 Scenarios</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">Real-time rubric grading</div>
+                </div>
+              </button>
+
+              <button
+                onClick={() => {
+                  onOpenNoc();
+                  setActiveDropdown(null);
+                }}
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+              >
+                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+                <div>
+                  <div className="font-semibold">NOC Incident Triage</div>
+                  <div className="text-[10px] text-slate-400">Real-world outage ticket scenarios</div>
+                </div>
+              </button>
+
+              {onOpenChaos && (
+                <button
+                  onClick={() => {
+                    onOpenChaos();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Flame className="w-4 h-4 text-orange-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Chaos Battle Challenge</div>
+                    <div className="text-[10px] text-slate-400">Timed outage repair against Net-Gremlin</div>
+                  </div>
+                </button>
+              )}
+
+              {onOpenSpeedrun && (
+                <button
+                  onClick={() => {
+                    onOpenSpeedrun();
+                    setActiveDropdown(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Trophy className="w-4 h-4 text-yellow-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Speedrun Arena</div>
+                    <div className="text-[10px] text-slate-400">Competitive topology configuration sprint</div>
+                  </div>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Hub 5: AI Studio & Architect */}
         <div className="relative dropdown-container">
           <button
             onClick={(e) => {
               e.stopPropagation();
               setActiveDropdown(activeDropdown === 'ai' ? null : 'ai');
             }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
               activeDropdown === 'ai'
-                ? 'bg-purple-950/60 border-purple-500/50 text-purple-200'
-                : 'bg-slate-900/60 border-slate-800 text-purple-300 hover:bg-purple-950/30 hover:border-purple-500/30'
+                ? 'bg-purple-950/60 border border-purple-500/50 text-purple-200'
+                : 'text-purple-300 hover:text-white hover:bg-purple-950/20'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-            <span className="hidden lg:inline">AI Studio</span>
+            <span>AI Studio</span>
             <ChevronDown className="w-3 h-3 text-purple-400/60" />
           </button>
 
           {activeDropdown === 'ai' && (
-            <div className="absolute top-full left-0 mt-1.5 w-60 bg-slate-900 border border-slate-700/80 rounded-xl shadow-2xl py-1 z-50 animate-in fade-in zoom-in-95 duration-100">
+            <div className="absolute top-full left-0 mt-1.5 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
               {onOpenTextToTopology && (
                 <button
                   onClick={() => {
                     onOpenTextToTopology();
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
                 >
                   <Wand2 className="w-4 h-4 text-sky-400 shrink-0" />
                   <div>
                     <div className="font-semibold">AI Lab Architect</div>
-                    <div className="text-[10px] text-slate-400">Generate full topologies from natural language</div>
+                    <div className="text-[10px] text-slate-400">Text-to-Topology generator</div>
                   </div>
                 </button>
               )}
@@ -505,17 +804,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                     onOpenWhiteboardScan();
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
                 >
                   <Camera className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">Whiteboard Scanner</span>
-                      <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-mono font-bold border border-emerald-500/30">
-                        100%
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-slate-400">Photo OCR with Pre-Flight review</div>
+                  <div>
+                    <div className="font-semibold">Whiteboard Scanner</div>
+                    <div className="text-[10px] text-slate-400">OCR photo to active canvas</div>
                   </div>
                 </button>
               )}
@@ -525,7 +819,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onOpenAiStudio();
                   setActiveDropdown(null);
                 }}
-                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
               >
                 <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
                 <div>
@@ -539,43 +833,67 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onOpenSocratic();
                   setActiveDropdown(null);
                 }}
-                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800/80 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
               >
                 <Bot className="w-4 h-4 text-purple-400 shrink-0" />
                 <div>
                   <div className="font-semibold">Socratic AI Mentor</div>
-                  <div className="text-[10px] text-slate-400">Interactive troubleshooting guidance</div>
+                  <div className="text-[10px] text-slate-400">Interactive troubleshooting guide</div>
                 </div>
               </button>
             </div>
           )}
         </div>
-      </div>
+      </nav>
 
-      {/* ZONE 3: UTILITIES & CANVAS CONTROLS */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        {/* Net-Gremlin Toggle */}
-        {onOpenGremlin && (
-          <Tooltip content="Chaos Net-Gremlin (Live Sandbox Mischief)">
+      {/* ZONE 3: PRIMARY ACTION & WORKSPACE CONTROLS */}
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Export / Quick Save Button */}
+        <button
+          onClick={onExportLab}
+          className="px-2.5 py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+          title="Export topology & configuration state to JSON (Ctrl+S)"
+        >
+          <Save className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="hidden sm:inline">Export</span>
+        </button>
+
+        {/* Undo / Redo */}
+        <div className="flex items-center gap-0.5 border-l border-slate-800 pl-1.5">
+          <Tooltip content="Undo (Ctrl+Z)">
             <button
-              onClick={onOpenGremlin}
-              className="px-2 py-1 rounded-md bg-orange-500/10 hover:bg-orange-500/20 text-orange-300 border border-orange-500/30 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+              onClick={onUndo}
+              disabled={!canUndo}
+              className={`p-1 rounded text-slate-400 transition-colors ${
+                canUndo ? 'hover:text-white hover:bg-white/5 cursor-pointer' : 'opacity-30 cursor-not-allowed'
+              }`}
             >
-              <Zap className="w-3.5 h-3.5 text-orange-400" />
-              <span className="hidden 2xl:inline">Net-Gremlin 👹</span>
+              <Undo2 className="w-3.5 h-3.5" />
             </button>
           </Tooltip>
-        )}
 
-        {/* Audio Synthesizer Toggle */}
+          <Tooltip content="Redo (Ctrl+Y)">
+            <button
+              onClick={onRedo}
+              disabled={!canRedo}
+              className={`p-1 rounded text-slate-400 transition-colors ${
+                canRedo ? 'hover:text-white hover:bg-white/5 cursor-pointer' : 'opacity-30 cursor-not-allowed'
+              }`}
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+        </div>
+
+        {/* Audio Synthesizer */}
         {onToggleMute && (
-          <Tooltip content={isMuted ? 'Unmute Audio Synthesizer' : 'Mute Audio Synthesizer'}>
+          <Tooltip content={isMuted ? 'Unmute Audio Effects' : 'Mute Audio Effects'}>
             <button
               onClick={onToggleMute}
-              className={`p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
+              className={`p-1.5 rounded text-xs transition-colors cursor-pointer ${
                 isMuted
                   ? 'text-slate-500 hover:text-slate-300 hover:bg-white/5'
-                  : 'text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 hover:bg-emerald-500/20'
+                  : 'text-emerald-400 bg-emerald-500/10 border border-emerald-500/20'
               }`}
             >
               {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
@@ -583,32 +901,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           </Tooltip>
         )}
 
-        {/* Window Layouts (Tile / Cascade) */}
-        <div className="flex items-center gap-0.5 border-l border-white/10 pl-1.5">
-          <Tooltip content="Tile Windows">
-            <button
-              onClick={onTileWindows}
-              className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-white/5 rounded-md cursor-pointer transition-colors"
-            >
-              <Grid className="w-3.5 h-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip content="Cascade Windows">
-            <button
-              onClick={onCascadeWindows}
-              className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-white/5 rounded-md cursor-pointer transition-colors"
-            >
-              <Layers className="w-3.5 h-3.5" />
-            </button>
-          </Tooltip>
-        </div>
-
         {/* Packet Pete Mascot */}
         {onOpenMascot && (
           <Tooltip content="Meet Packet Pete">
             <button
               onClick={onOpenMascot}
-              className="p-1.5 rounded-md text-sky-400 hover:bg-sky-500/10 transition-colors cursor-pointer"
+              className="p-1.5 rounded text-sky-400 hover:bg-sky-500/10 transition-colors cursor-pointer"
             >
               <Bot className="w-3.5 h-3.5" />
             </button>
@@ -617,10 +915,10 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Legal Info */}
         {onOpenLegal && (
-          <Tooltip content="Educational & Trademark Disclaimer">
+          <Tooltip content="Legal & Disclaimer">
             <button
               onClick={onOpenLegal}
-              className="p-1.5 text-slate-500 hover:text-slate-300 hover:bg-white/5 rounded-md cursor-pointer transition-colors"
+              className="p-1.5 text-slate-500 hover:text-slate-300 hover:bg-white/5 rounded cursor-pointer transition-colors"
             >
               <Scale className="w-3.5 h-3.5" />
             </button>

@@ -10,6 +10,7 @@ import {
   Activity,
   Gauge,
   History,
+  Download,
 } from 'lucide-react';
 
 interface SimulationBarProps {
@@ -26,6 +27,7 @@ interface SimulationBarProps {
   onStepBackward: () => void;
   onReset: () => void;
   onOpenInspector: () => void;
+  onExportPcap?: () => void;
 }
 
 export const SimulationBar: React.FC<SimulationBarProps> = ({
@@ -42,6 +44,7 @@ export const SimulationBar: React.FC<SimulationBarProps> = ({
   onStepBackward,
   onReset,
   onOpenInspector,
+  onExportPcap,
 }) => {
   const [showHistoryMenu, setShowHistoryMenu] = React.useState<boolean>(false);
   if (simulationSteps.length === 0) return null;
@@ -141,10 +144,23 @@ export const SimulationBar: React.FC<SimulationBarProps> = ({
       <button
         onClick={onOpenInspector}
         className="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+        title="Inspect Packet Protocol Headers & Payload Details"
       >
         <Layers className="w-3.5 h-3.5" />
         PDU
       </button>
+
+      {/* Export Wireshark PCAP Button */}
+      {onExportPcap && (
+        <button
+          onClick={onExportPcap}
+          className="px-2.5 py-1 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-sky-500/10"
+          title="Download Real Libpcap Binary File for Wireshark (.pcap)"
+        >
+          <Download className="w-3.5 h-3.5 text-sky-400" />
+          <span>PCAP</span>
+        </button>
+      )}
 
       {/* Packet History Drawer */}
       {packetHistory.length > 0 && onSelectHistoryItem && (

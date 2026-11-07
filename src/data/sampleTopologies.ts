@@ -1,5 +1,9 @@
 import { Device, Link } from '../types/network';
 import { createDevice } from '../engine/deviceSpecs';
+import { createStarlinkMeshTopology } from '../engine/starlinkMeshEngine';
+import { createInterplanetaryTopology } from '../engine/interplanetaryEngine';
+import { createEvpnIpv6FabricTopology } from '../engine/protocols/evpnIpv6Engine';
+import { createSrv6Topology, createRocev2AiTopology } from '../engine/protocols/nextGenSuiteEngine';
 
 export interface TopologyPreset {
   id: string;
@@ -10,6 +14,41 @@ export interface TopologyPreset {
 }
 
 export const TOPOLOGY_PRESETS: TopologyPreset[] = [
+  {
+    id: 'srv6-5g-telco-core',
+    name: '⚡ SRv6 5G Telco Core Network (Segment Routing over IPv6)',
+    description: 'SRv6 IPv6 extension header policy steering with End, End.X, and End.DT4 SIDs replacing legacy MPLS.',
+    category: 'Next-Gen Suite',
+    load: () => createSrv6Topology(),
+  },
+  {
+    id: 'rocev2-ai-gpu-fabric',
+    name: '⚡ AI GPU Cluster Lossless RoCEv2 Fabric (NVIDIA H100 / B200)',
+    description: 'RDMA over Converged Ethernet (RoCEv2) AI fabric with 800Gbps direct VRAM writes and Priority Flow Control (PFC 802.1Qbb).',
+    category: 'Next-Gen Suite',
+    load: () => createRocev2AiTopology(),
+  },
+  {
+    id: 'datacenter-evpn-vxlan-ipv6',
+    name: '🏢 Data Center EVPN-VXLAN Spine-Leaf & Dual-Stack IPv6 Fabric',
+    description: 'Nexus 9000 Spine-Leaf fabric with MP-BGP EVPN (Type-2/5), Distributed Anycast Gateway (VIP 10.10.10.1 / 2001:db8:10::1), VTEPs, and SLAAC IPv6.',
+    category: 'Data Center & Fabric',
+    load: () => createEvpnIpv6FabricTopology(),
+  },
+  {
+    id: 'starlink-leo-laser-mesh',
+    name: '🚀 Starlink LEO Laser Mesh (Elon Physics Edition)',
+    description: 'Low Earth Orbit (550km) constellation connected via inter-satellite vacuum optical laser ISLs (1.0c) to Starbase & Cape ground stations with AI Autopilot self-healing.',
+    category: 'Space & Physics',
+    load: () => createStarlinkMeshTopology(),
+  },
+  {
+    id: 'mars-interplanetary-laser-net',
+    name: '🔴 Earth-Mars Laser Net & Neuralink Matrix (Elon Phase II)',
+    description: 'Interplanetary Deep Space optical laser mesh connecting Earth Starbase, Moon Gateway, Trans-Mars Starship, Mars Base Alpha (DTN RFC 4838), and Neuralink BCI Hub.',
+    category: 'Space & Physics',
+    load: () => createInterplanetaryTopology(),
+  },
   {
     id: 'router-on-a-stick',
     name: 'Router-on-a-Stick (802.1Q Inter-VLAN)',

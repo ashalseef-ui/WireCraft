@@ -45,6 +45,15 @@ import { audioEngine } from './utils/audioEffects';
 import { workerBridge } from './engine/workerBridge';
 import { BlastRadiusImpact, analyzeBlastRadius } from './engine/cliEngine';
 import { IncidentScenario } from './data/incidentScenarios';
+import { UnsavedChangesModal } from './components/UnsavedChangesModal';
+import { ElonAutopilotModal } from './components/ElonAutopilotModal';
+import { InterplanetaryModal } from './components/InterplanetaryModal';
+import { EvpnIpv6FabricModal } from './components/EvpnIpv6FabricModal';
+import { NextGenSuiteModal } from './components/NextGenSuiteModal';
+import { NetDevOpsModal } from './components/NetDevOpsModal';
+import { BgpFabricModal } from './components/BgpFabricModal';
+import { applyArchitectureLayout, ArchitecturePattern } from './utils/topologyAutoArchitect';
+import { downloadPcap } from './engine/pcapExporter';
 import { X, Flame, CheckCircle2 } from 'lucide-react';
 
 export default function App() {
@@ -72,6 +81,9 @@ export default function App() {
       }
       setHistory(next);
       setHistoryIndex(next.length - 1);
+      if (newDevices.length > 0 || newLinks.length > 0) {
+        setHasUnsavedChanges(true);
+      }
     },
     [history, historyIndex]
   );
@@ -133,9 +145,54 @@ export default function App() {
   const [showSpeedrunModal, setShowSpeedrunModal] = useState<boolean>(false);
   const [showGremlinWidget, setShowGremlinWidget] = useState<boolean>(false);
   const [showLivingNetworkPanel, setShowLivingNetworkPanel] = useState<boolean>(false);
+  const [showElonAutopilotModal, setShowElonAutopilotModal] = useState<boolean>(false);
+  const [showInterplanetaryModal, setShowInterplanetaryModal] = useState<boolean>(false);
+  const [showEvpnFabricModal, setShowEvpnFabricModal] = useState<boolean>(false);
+  const [showNextGenSuiteModal, setShowNextGenSuiteModal] = useState<boolean>(false);
+  const [showNetDevOpsModal, setShowNetDevOpsModal] = useState<boolean>(false);
+  const [showBgpFabricModal, setShowBgpFabricModal] = useState<boolean>(false);
   const [livingNetState, setLivingNetState] = useState<LivingNetworkState>(() => livingNetworkEngine.getState());
   const [isAudioMuted, setIsAudioMuted] = useState<boolean>(() => audioEngine.getMuted());
   const [activeBlastRadius, setActiveBlastRadius] = useState<BlastRadiusImpact | null>(null);
+
+  // Unsaved Data Protection State
+  const [promptOnUnsaved, setPromptOnUnsaved] = useState<boolean>(() => {
+    return localStorage.getItem('wirecraft_prompt_unsaved') !== 'false';
+  });
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const [pendingDestructiveAction, setPendingDestructiveAction] = useState<{
+    title: string;
+    action: () => void;
+  } | null>(null);
+
+  const handleTogglePromptOnUnsaved = (enabled: boolean) => {
+    setPromptOnUnsaved(enabled);
+    localStorage.setItem('wirecraft_prompt_unsaved', String(enabled));
+  };
+
+  const executeDestructiveAction = useCallback(
+    (title: string, action: () => void) => {
+      if (!promptOnUnsaved || !hasUnsavedChanges || (devices.length === 0 && links.length === 0)) {
+        action();
+        return;
+      }
+      setPendingDestructiveAction({ title, action });
+    },
+    [promptOnUnsaved, hasUnsavedChanges, devices.length, links.length]
+  );
+
+  // Browser-level reload/exit guard
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (promptOnUnsaved && hasUnsavedChanges && devices.length > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [promptOnUnsaved, hasUnsavedChanges, devices.length]);
 
   // Toggle demo/preview blast radius when clicking TopBar Halo radar button
   const handleTriggerBlastRadiusDemo = useCallback(() => {
@@ -304,24 +361,27 @@ export default function App() {
   }, [activeChaosChallenge, chaosIsCompleted]);
 
   const handleStartChaosChallenge = (challenge: ChaosChallenge) => {
-    const topo = challenge.initialTopology();
-    setDevices(topo.devices);
-    setLinks(topo.links);
-    setDeviceWindows({});
-    setSimulationSteps([]);
-    setActiveIncident(null);
-    setSelectedDeviceId(null);
-    setSelectedLinkId(null);
-    pushHistory(topo.devices, topo.links);
+    executeDestructiveAction('Launch Chaos Battle Challenge', () => {
+      const topo = challenge.initialTopology();
+      setDevices(topo.devices);
+      setLinks(topo.links);
+      setDeviceWindows({});
+      setSimulationSteps([]);
+      setActiveIncident(null);
+      setSelectedDeviceId(null);
+      setSelectedLinkId(null);
+      pushHistory(topo.devices, topo.links);
+      setHasUnsavedChanges(false);
 
-    setActiveChaosChallenge(challenge);
-    audioEngine.playAlarmChime();
-    chaosStartTimeRef.current = Date.now();
-    setChaosTimeLeft(300);
-    setChaosIsCompleted(false);
-    setChaosScoreEarned(0);
-    setChaosFeedbackMessage(null);
-    setShowChaosModal(false); // Close modal so student can immediately troubleshoot on canvas
+      setActiveChaosChallenge(challenge);
+      audioEngine.playAlarmChime();
+      chaosStartTimeRef.current = Date.now();
+      setChaosTimeLeft(300);
+      setChaosIsCompleted(false);
+      setChaosScoreEarned(0);
+      setChaosFeedbackMessage(null);
+      setShowChaosModal(false); // Close modal so student can immediately troubleshoot on canvas
+    });
   };
 
   const handleVerifyChaosFix = () => {
@@ -561,15 +621,18 @@ export default function App() {
 
   // Clear workspace
   const handleClearAll = () => {
-    setDevices([]);
-    setLinks([]);
-    setSelectedDeviceId(null);
-    setSelectedLinkId(null);
-    setDeviceWindows({});
-    setSimulationSteps([]);
-    setActiveLabId(null);
-    setActiveIncident(null);
-    pushHistory([], []);
+    executeDestructiveAction('Clear Entire Workspace', () => {
+      setDevices([]);
+      setLinks([]);
+      setSelectedDeviceId(null);
+      setSelectedLinkId(null);
+      setDeviceWindows({});
+      setSimulationSteps([]);
+      setActiveLabId(null);
+      setActiveIncident(null);
+      pushHistory([], []);
+      setHasUnsavedChanges(false);
+    });
   };
 
   // Cabling Flow
@@ -637,7 +700,10 @@ export default function App() {
       const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
       const modKey = isMac ? e.metaKey : e.ctrlKey;
 
-      if (modKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if (modKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleExportLab();
+      } else if (modKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         handleUndo();
       } else if (
@@ -716,6 +782,7 @@ export default function App() {
     setDevices((prev) =>
       prev.map((d) => (d.id === deviceId ? { ...d, config } : d))
     );
+    setHasUnsavedChanges(true);
   };
 
   // Run ICMP Ping Simulation (Offloaded to Web Worker)
@@ -867,7 +934,31 @@ export default function App() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    setHasUnsavedChanges(false);
   };
+
+  // Export Simulated Packets to standard Wireshark Libpcap (.pcap) file
+  const handleExportPcap = useCallback(() => {
+    if (simulationSteps.length === 0) {
+      setErrorMessage('No simulated packet flows to export. Run a ping or DHCP simulation first!');
+      return;
+    }
+    downloadPcap(simulationSteps, `wirecraft_capture_${Date.now()}.pcap`);
+  }, [simulationSteps]);
+
+  // Apply 1-Click Topology Auto-Architect Layouts (Spine-Leaf, 3-Tier Campus, WAN Ring, Grid)
+  const handleApplyArchitectureLayout = useCallback(
+    (pattern: ArchitecturePattern) => {
+      if (devices.length === 0) {
+        setErrorMessage('No devices on canvas to arrange. Place routers and switches first!');
+        return;
+      }
+      const result = applyArchitectureLayout(pattern, devices, links);
+      setDevices(result.updatedDevices);
+      pushHistory(result.updatedDevices, links);
+    },
+    [devices, links, pushHistory]
+  );
 
   // Import Lab Topology from JSON file
   const handleImportLab = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -903,17 +994,20 @@ export default function App() {
           }
         }
 
-        setDevices(parsed.devices);
-        setLinks(parsed.links);
-        if (parsed.deviceWindows && typeof parsed.deviceWindows === 'object') {
-          setDeviceWindows(parsed.deviceWindows);
-        } else {
-          setDeviceWindows({});
-        }
-        pushHistory(parsed.devices, parsed.links);
-        setSimulationSteps([]);
-        setSelectedDeviceId(null);
-        setSelectedLinkId(null);
+        executeDestructiveAction('Import Lab JSON File', () => {
+          setDevices(parsed.devices);
+          setLinks(parsed.links);
+          if (parsed.deviceWindows && typeof parsed.deviceWindows === 'object') {
+            setDeviceWindows(parsed.deviceWindows);
+          } else {
+            setDeviceWindows({});
+          }
+          pushHistory(parsed.devices, parsed.links);
+          setSimulationSteps([]);
+          setSelectedDeviceId(null);
+          setSelectedLinkId(null);
+          setHasUnsavedChanges(false);
+        });
       } catch (err) {
         setErrorMessage('Failed to parse Lab JSON file. Please ensure it is valid JSON.');
       }
@@ -997,6 +1091,17 @@ export default function App() {
         isLivingNetworkActive={livingNetState.enabled}
         activeBlastRadius={activeBlastRadius}
         onTriggerBlastRadiusDemo={handleTriggerBlastRadiusDemo}
+        hasUnsavedChanges={hasUnsavedChanges}
+        promptOnUnsaved={promptOnUnsaved}
+        onTogglePromptOnUnsaved={handleTogglePromptOnUnsaved}
+        onOpenElonAutopilot={() => setShowElonAutopilotModal(true)}
+        onOpenInterplanetary={() => setShowInterplanetaryModal(true)}
+        onOpenEvpnFabric={() => setShowEvpnFabricModal(true)}
+        onOpenNextGenSuite={() => setShowNextGenSuiteModal(true)}
+        onOpenNetDevOps={() => setShowNetDevOpsModal(true)}
+        onExportPcap={handleExportPcap}
+        onOpenBgpFabric={() => setShowBgpFabricModal(true)}
+        onApplyArchitectureLayout={handleApplyArchitectureLayout}
         isMuted={isAudioMuted}
         onToggleMute={() => {
           const next = audioEngine.toggleMute();
@@ -1147,6 +1252,7 @@ export default function App() {
             setCurrentStepIndex(0);
           }}
           onOpenInspector={() => setShowPacketModal(true)}
+          onExportPcap={handleExportPcap}
         />
 
         {/* Floating Multi-Windows (CLI / Device Inspectors) */}
@@ -1190,11 +1296,14 @@ export default function App() {
           devices={devices}
           links={links}
           onLoadTopology={(newDevs, newLinks, labId) => {
-            setDevices(newDevs);
-            setLinks(newLinks);
-            if (labId) setActiveLabId(labId);
-            pushHistory(newDevs, newLinks);
-            setShowLabsModal(false);
+            executeDestructiveAction('Load Guided Practice Lab', () => {
+              setDevices(newDevs);
+              setLinks(newLinks);
+              if (labId) setActiveLabId(labId);
+              pushHistory(newDevs, newLinks);
+              setHasUnsavedChanges(false);
+              setShowLabsModal(false);
+            });
           }}
           onClose={() => setShowLabsModal(false)}
         />
@@ -1223,9 +1332,13 @@ export default function App() {
       {showPresetsModal && (
         <PresetsModal
           onLoadTopology={(newDevs, newLinks) => {
-            setDevices(newDevs);
-            setLinks(newLinks);
-            pushHistory(newDevs, newLinks);
+            executeDestructiveAction('Load Sample Topology Preset', () => {
+              setDevices(newDevs);
+              setLinks(newLinks);
+              pushHistory(newDevs, newLinks);
+              setHasUnsavedChanges(false);
+              setShowPresetsModal(false);
+            });
           }}
           onExportLab={handleExportLab}
           onImportLab={handleImportLab}
@@ -1399,6 +1512,82 @@ export default function App() {
           setLivingNetState({ ...livingNetworkEngine.getState() });
         }}
       />
+
+      {/* Elon Space Physics & Autopilot Modal */}
+      {showElonAutopilotModal && (
+        <ElonAutopilotModal
+          devices={devices}
+          links={links}
+          onClose={() => setShowElonAutopilotModal(false)}
+        />
+      )}
+
+      {/* Elon Interplanetary & Neuralink Matrix Modal */}
+      {showInterplanetaryModal && (
+        <InterplanetaryModal onClose={() => setShowInterplanetaryModal(false)} />
+      )}
+
+      {/* EVPN-VXLAN & Dual-Stack IPv6 Fabric Inspector Modal */}
+      {showEvpnFabricModal && (
+        <EvpnIpv6FabricModal
+          devices={devices}
+          onClose={() => setShowEvpnFabricModal(false)}
+        />
+      )}
+
+      {/* Next-Gen Innovation Suite Modal */}
+      {showNextGenSuiteModal && (
+        <NextGenSuiteModal
+          devices={devices}
+          onClose={() => setShowNextGenSuiteModal(false)}
+        />
+      )}
+
+      {/* Python / NetDevOps Automation & RESTCONF Sandbox Modal */}
+      {showNetDevOpsModal && (
+        <NetDevOpsModal
+          devices={devices}
+          onUpdateDeviceConfig={handleUpdateDeviceConfig}
+          onClose={() => setShowNetDevOpsModal(false)}
+        />
+      )}
+
+      {/* BGP Path Vector & Autonomous System Fabric Inspector Modal */}
+      {showBgpFabricModal && (
+        <BgpFabricModal
+          devices={devices}
+          links={links}
+          onClose={() => setShowBgpFabricModal(false)}
+        />
+      )}
+
+      {/* Unsaved Changes Confirmation Modal */}
+      {pendingDestructiveAction && (
+        <UnsavedChangesModal
+          isOpen={!!pendingDestructiveAction}
+          actionTitle={pendingDestructiveAction.title}
+          deviceCount={devices.length}
+          linkCount={links.length}
+          promptOnUnsaved={promptOnUnsaved}
+          onTogglePromptOnUnsaved={handleTogglePromptOnUnsaved}
+          onSaveAndProceed={() => {
+            handleExportLab();
+            if (pendingDestructiveAction) {
+              pendingDestructiveAction.action();
+              setPendingDestructiveAction(null);
+            }
+          }}
+          onDiscardAndProceed={() => {
+            if (pendingDestructiveAction) {
+              pendingDestructiveAction.action();
+              setPendingDestructiveAction(null);
+            }
+          }}
+          onCancel={() => {
+            setPendingDestructiveAction(null);
+          }}
+        />
+      )}
 
       {errorMessage && (
         <div className="fixed bottom-12 right-6 z-50 flex items-center gap-3 bg-red-950/95 border border-red-500/60 text-red-100 px-4 py-3 rounded-lg shadow-2xl backdrop-blur-md">

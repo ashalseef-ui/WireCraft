@@ -23,12 +23,18 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
+  CheckSquare,
 } from 'lucide-react';
+import { CanvasToolMode } from '../utils/canvasSelection';
 
 interface DevicePaletteProps {
   onAddDevice: (type: DeviceType) => void;
   activeCableType: CableType | null;
   onSelectCableType: (cable: CableType | null) => void;
+  canvasToolMode?: CanvasToolMode;
+  onChangeCanvasToolMode?: (mode: CanvasToolMode) => void;
+  selectionCount?: number;
+  onSelectAll?: () => void;
   onDeleteSelected: () => void;
   onClearAll: () => void;
   isCollapsed?: boolean;
@@ -251,6 +257,10 @@ export const DevicePalette: React.FC<DevicePaletteProps> = ({
   onAddDevice,
   activeCableType,
   onSelectCableType,
+  canvasToolMode = 'select',
+  onChangeCanvasToolMode,
+  selectionCount = 0,
+  onSelectAll,
   onDeleteSelected,
   onClearAll,
   isCollapsed = false,
@@ -404,19 +414,31 @@ export const DevicePalette: React.FC<DevicePaletteProps> = ({
         </div>
         <div className="flex flex-col items-center gap-2 pt-2 border-t border-white/10 w-full px-1">
           <button
-            onClick={() => onSelectCableType(null)}
-            title="Select Mode"
+            onClick={() => {
+              onSelectCableType(null);
+              if (onChangeCanvasToolMode) onChangeCanvasToolMode('select');
+            }}
+            title="Drag-Select Mode (V)"
             className={`p-2 rounded-lg transition-colors cursor-pointer ${
-              !activeCableType
+              !activeCableType && canvasToolMode === 'select'
                 ? 'text-sky-400 bg-white/5'
                 : 'text-slate-400 hover:text-white hover:bg-white/5'
             }`}
           >
             <MousePointer className="w-4 h-4" />
           </button>
+          {onSelectAll && (
+            <button
+              onClick={onSelectAll}
+              title="Select All (Ctrl+A)"
+              className="p-2 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/5 transition-colors cursor-pointer"
+            >
+              <CheckSquare className="w-4 h-4" />
+            </button>
+          )}
           <button
             onClick={onDeleteSelected}
-            title="Delete Selected"
+            title={selectionCount > 0 ? `Delete Selected (${selectionCount})` : 'Delete Selected'}
             className="p-2 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
           >
             <Trash2 className="w-4 h-4" />
@@ -678,10 +700,13 @@ export const DevicePalette: React.FC<DevicePaletteProps> = ({
       {/* Toolbar / Actions at bottom - Sleek 1-Row Compact Strip */}
       <div className="p-2 border-t border-white/5 bg-slate-950/90 flex items-center gap-1.5 shrink-0">
         <button
-          onClick={() => onSelectCableType(null)}
-          title="Select Mode"
-          className={`flex-1 py-1.5 px-2 rounded-md border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-            !activeCableType
+          onClick={() => {
+            onSelectCableType(null);
+            if (onChangeCanvasToolMode) onChangeCanvasToolMode('select');
+          }}
+          title="Drag-Select Mode (V)"
+          className={`flex-1 py-1.5 px-2 rounded-md border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            !activeCableType && canvasToolMode === 'select'
               ? 'bg-white/10 border-white/15 text-sky-400'
               : 'border-white/5 text-slate-400 hover:text-slate-200 hover:bg-white/5'
           }`}
@@ -691,16 +716,21 @@ export const DevicePalette: React.FC<DevicePaletteProps> = ({
         </button>
         <button
           onClick={onDeleteSelected}
-          title="Delete Selected Device or Cable (Del)"
-          className="py-1.5 px-2.5 rounded-md border border-rose-500/20 text-rose-400 hover:bg-rose-500/10 text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+          disabled={selectionCount === 0}
+          title="Delete Selected Devices or Cables (Del)"
+          className={`py-1.5 px-2.5 rounded-md border text-xs font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+            selectionCount > 0
+              ? 'border-rose-500/30 text-rose-400 hover:bg-rose-500/10 cursor-pointer'
+              : 'border-white/5 text-slate-600 cursor-not-allowed'
+          }`}
         >
           <Trash2 className="w-3.5 h-3.5" />
-          Delete
+          {selectionCount > 1 ? `Delete (${selectionCount})` : 'Delete'}
         </button>
         <button
           onClick={onClearAll}
           title="Clear Entire Topology Workspace"
-          className="py-1.5 px-2 rounded-md text-[11px] font-medium text-slate-500 hover:text-slate-300 hover:bg-white/5 transition-colors cursor-pointer"
+          className="py-1.5 px-2 rounded-md text-[11px] font-medium text-slate-500 hover:text-slate-300 hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           Clear
         </button>

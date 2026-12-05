@@ -18,6 +18,11 @@ export interface GeneratedTopologyResult {
 export function generateOfflineTopology(rawPrompt: string): GeneratedTopologyResult {
   const p = rawPrompt.toLowerCase().trim();
 
+  // 0. Enterprise Switch Interconnect Table Schedule (CSV / Tabbed / Multi-line Table)
+  if (isInterconnectTablePrompt(rawPrompt)) {
+    return buildInterconnectTableTopology(rawPrompt);
+  }
+
   // 1. OSPF / Dynamic Routing Backbone
   if (p.includes('ospf') || p.includes('area 0') || p.includes('routing protocol') || (p.includes('router') && p.includes('backbone'))) {
     return buildOspfBackboneTopology(p);
@@ -415,104 +420,498 @@ function buildSohoServicesTopology(_prompt: string): GeneratedTopologyResult {
 }
 
 function buildCustomHierarchicalTopology(prompt: string): GeneratedTopologyResult {
-  // Extract number of routers, switches, pcs
-  let routerCount = 1;
+  const p = prompt.toLowerCase();
+
+  // Clean prompt by stripping port-count specifiers (e.g. "48 port", "24-port", "48port") to avoid misparsing port numbers as device counts
+  const cleanedPrompt = p.replace(/\d+\s*-?\s*port/gi, '');
+
+  // Detect explicit floor listings (e.g. "floor1, floor2, floor3..." or "floor 1", "floor 2"...)
+  const floorMatches = cleanedPrompt.match(/floor\s*\d+/gi);
+
+  // Detect if user explicitly requested routers or PCs/hosts
+  const hasRouterMention = /(?:router|gateway|firewall|asa)/i.test(cleanedPrompt);
+  const hasPcMention = /(?:pc|host|computer|workstation|client|laptop|server)/i.test(cleanedPrompt);
+
+  let routerCount = hasRouterMention ? 1 : 0;
   let switchCount = 1;
-  let pcCount = 2;
+  let pcCount = hasPcMention ? 2 : 0;
 
-  const rMatch = prompt.match(/(\d+)\s*router/i);
-  if (rMatch) routerCount = Math.min(Math.max(parseInt(rMatch[1], 10), 1), 4);
+  const rMatch = cleanedPrompt.match(/(\d+)\s*(?:router|gateway)/i);
+  if (rMatch) routerCount = Math.min(Math.max(parseInt(rMatch[1], 10), 1), 8);
 
-  const swMatch = prompt.match(/(\d+)\s*switch/i);
-  if (swMatch) switchCount = Math.min(Math.max(parseInt(swMatch[1], 10), 1), 4);
+  if (floorMatches && floorMatches.length > 0) {
+    switchCount = Math.min(Math.max(floorMatches.length, 1), 24);
+  } else {
+    const swMatch = cleanedPrompt.match(/(\d+)\s*(?:cisco\s*)?switch/i);
+    if (swMatch) {
+      switchCount = Math.min(Math.max(parseInt(swMatch[1], 10), 1), 24);
+    } else if (!hasRouterMention && !hasPcMention && /switch/i.test(cleanedPrompt)) {
+      switchCount = 4;
+    }
+  }
 
-  const pcMatch = prompt.match(/(\d+)\s*(?:pc|host|computer|workstation|client)/i);
-  if (pcMatch) pcCount = Math.min(Math.max(parseInt(pcMatch[1], 10), 1), 6);
+  const pcMatch = cleanedPrompt.match(/(\d+)\s*(?:pc|host|computer|workstation|client)/i);
+  if (pcMatch) pcCount = Math.min(Math.max(parseInt(pcMatch[1], 10), 1), 16);
+
+  // If nothing specific was matched, provide default balanced counts
+  if (routerCount === 0 && switchCount === 0 && pcCount === 0) {
+    routerCount = 1;
+    switchCount = 2;
+    pcCount = 2;
+  }
 
   const devices: Device[] = [];
   const links: Link[] = [];
 
-  // 1. Routers Row (Y=120)
+  // 1. Routers Row (if requested)
   const routers: Device[] = [];
-  for (let i = 0; i < routerCount; i++) {
-    const x = 300 + i * 260 - ((routerCount - 1) * 130);
-    const r = createDevice('router', `R${i + 1}`, x, 120);
-    r.config.interfaces['Gi0/0'].ip = `10.0.${i}.1`;
-    r.config.interfaces['Gi0/0'].mask = '255.255.255.0';
-    r.config.interfaces['Gi0/0'].status = 'up';
-    routers.push(r);
-    devices.push(r);
+  if (routerCount > 0) {
+    for (let i = 0; i < routerCount; i++) {
+      const x = 300 + i * 240 - ((routerCount - 1) * 120);
+      const r = createDevice('router', `R${i + 1}`, x, 120);
+      r.config.interfaces['Gi0/0'].ip = `10.0.${i}.1`;
+      r.config.interfaces['Gi0/0'].mask = '255.255.255.0';
+      r.config.interfaces['Gi0/0'].status = 'up';
+      routers.push(r);
+      devices.push(r);
+    }
+
+    // Interconnect routers sequentially
+    for (let i = 0; i < routers.length - 1; i++) {
+      const rA = routers[i];
+      const rB = routers[i + 1];
+      rA.config.interfaces['Gi0/1'].ip = `172.16.${i}.1`;
+      rA.config.interfaces['Gi0/1'].mask = '255.255.255.252';
+      rA.config.interfaces['Gi0/1'].status = 'up';
+
+      rB.config.interfaces['Gi0/1'].ip = `172.16.${i}.2`;
+      rB.config.interfaces['Gi0/1'].mask = '255.255.255.252';
+      rB.config.interfaces['Gi0/1'].status = 'up';
+
+      links.push({
+        id: `lnk_r${i}_r${i + 1}`,
+        fromDevice: rA.id,
+        fromPort: 'Gi0/1',
+        toDevice: rB.id,
+        toPort: 'Gi0/1',
+        cable: 'straight',
+      });
+    }
   }
 
-  // Interconnect routers if > 1
-  for (let i = 0; i < routers.length - 1; i++) {
-    const rA = routers[i];
-    const rB = routers[i + 1];
-    rA.config.interfaces['Gi0/1'].ip = `172.16.${i}.1`;
-    rA.config.interfaces['Gi0/1'].mask = '255.255.255.252';
-    rA.config.interfaces['Gi0/1'].status = 'up';
-
-    rB.config.interfaces['Gi0/1'].ip = `172.16.${i}.2`;
-    rB.config.interfaces['Gi0/1'].mask = '255.255.255.252';
-    rB.config.interfaces['Gi0/1'].status = 'up';
-
-    links.push({
-      id: `lnk_r${i}_r${i + 1}`,
-      fromDevice: rA.id,
-      fromPort: 'Gi0/1',
-      toDevice: rB.id,
-      toPort: 'Gi0/1',
-      cable: 'straight',
-    });
-  }
-
-  // 2. Switches Row (Y=280)
+  // 2. Switches Grid / Stack
   const switches: Device[] = [];
-  for (let i = 0; i < switchCount; i++) {
-    const x = 300 + i * 260 - ((switchCount - 1) * 130);
-    const sw = createDevice('switch', `SW${i + 1}`, x, 280);
-    switches.push(sw);
-    devices.push(sw);
+  if (switchCount > 0) {
+    const cols = Math.min(3, Math.ceil(Math.sqrt(switchCount)));
+    const startY = routerCount > 0 ? 280 : 140;
 
-    // Uplink to router
-    const parentRouter = routers[i % routers.length];
-    links.push({
-      id: `lnk_r_sw_${i}`,
-      fromDevice: parentRouter.id,
-      fromPort: i === 0 ? 'Gi0/0' : `Gi0/${(i % 2) + 1}`,
-      toDevice: sw.id,
-      toPort: 'Gi0/1',
-      cable: 'straight',
-    });
+    for (let i = 0; i < switchCount; i++) {
+      let swName = `SW${i + 1}`;
+      if (floorMatches && floorMatches[i]) {
+        const numStr = floorMatches[i].replace(/floor\s*/i, '');
+        swName = `Floor${numStr}-SW`;
+      }
+
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const x = 220 + col * 240;
+      const y = startY + row * 160;
+
+      const sw = createDevice('switch', swName, x, y);
+      switches.push(sw);
+      devices.push(sw);
+
+      // Uplink to router if routers exist
+      if (routers.length > 0) {
+        const parentRouter = routers[i % routers.length];
+        links.push({
+          id: `lnk_r_sw_${i}`,
+          fromDevice: parentRouter.id,
+          fromPort: i === 0 ? 'Gi0/0' : `Gi0/${(i % 2) + 1}`,
+          toDevice: sw.id,
+          toPort: 'Gi0/1',
+          cable: 'straight',
+        });
+      }
+    }
+
+    // If NO routers were requested, interconnect all switches sequentially with 802.1Q trunk links
+    if (routers.length === 0 && switches.length > 1) {
+      for (let i = 0; i < switches.length - 1; i++) {
+        const swA = switches[i];
+        const swB = switches[i + 1];
+
+        if (swA.config.interfaces['Gi0/1']) {
+          swA.config.interfaces['Gi0/1'].mode = 'trunk';
+          swA.config.interfaces['Gi0/1'].status = 'up';
+        }
+        if (swB.config.interfaces['Gi0/1']) {
+          swB.config.interfaces['Gi0/1'].mode = 'trunk';
+          swB.config.interfaces['Gi0/1'].status = 'up';
+        }
+
+        const portA = i === 0 ? 'Gi0/1' : 'Gi0/2';
+        const portB = 'Gi0/1';
+
+        links.push({
+          id: `lnk_sw_trunk_${i}`,
+          fromDevice: swA.id,
+          fromPort: portA,
+          toDevice: swB.id,
+          toPort: portB,
+          cable: 'straight',
+        });
+      }
+    }
   }
 
-  // 3. PCs Row (Y=460)
-  for (let i = 0; i < pcCount; i++) {
-    const x = 200 + i * 160 - ((pcCount - 1) * 80);
-    const pc = createDevice('pc', `PC${i + 1}`, x, 460);
-    const parentSw = switches[i % switches.length];
-    const subnet = (i % switches.length) + 1;
+  // 3. PCs Row (only if requested)
+  if (pcCount > 0 && switches.length > 0) {
+    const switchRows = Math.ceil(switchCount / 3);
+    const startY = (routerCount > 0 ? 280 : 140) + switchRows * 160 + 20;
 
-    pc.config.interfaces['Fa0/0'].ip = `192.168.${subnet}.${10 + i}`;
-    pc.config.interfaces['Fa0/0'].mask = '255.255.255.0';
-    pc.config.defaultGateway = `192.168.${subnet}.1`;
-    devices.push(pc);
+    for (let i = 0; i < pcCount; i++) {
+      const x = 200 + (i % 4) * 180;
+      const y = startY + Math.floor(i / 4) * 120;
+      const pc = createDevice('pc', `PC${i + 1}`, x, y);
+      const parentSw = switches[i % switches.length];
+      const subnet = (i % switches.length) + 1;
 
-    links.push({
-      id: `lnk_sw_pc_${i}`,
-      fromDevice: parentSw.id,
-      fromPort: `Fa0/${i + 1}`,
-      toDevice: pc.id,
-      toPort: 'Fa0/0',
-      cable: 'straight',
-    });
+      pc.config.interfaces['Fa0/0'].ip = `192.168.${subnet}.${10 + i}`;
+      pc.config.interfaces['Fa0/0'].mask = '255.255.255.0';
+      pc.config.defaultGateway = `192.168.${subnet}.1`;
+      devices.push(pc);
+
+      links.push({
+        id: `lnk_sw_pc_${i}`,
+        fromDevice: parentSw.id,
+        fromPort: `Fa0/${i + 1}`,
+        toDevice: pc.id,
+        toPort: 'Fa0/0',
+        cable: 'straight',
+      });
+    }
   }
+
+  const titleSummary = floorMatches && floorMatches.length > 0
+    ? `${floorMatches.length}-Floor Building Switch Infrastructure`
+    : `Custom Synthesized Topology (${routerCount > 0 ? routerCount + 'R, ' : ''}${switchCount}SW${pcCount > 0 ? ', ' + pcCount + 'PC' : ''})`;
+
+  const descriptionSummary = switches.length > 1 && routers.length === 0
+    ? `Interconnected ${switches.length} floor access switches with 802.1Q trunking links.`
+    : 'Hierarchical network architecture generated automatically with appropriate subnets, cabling, and gateway defaults.';
 
   return {
-    title: `Custom Synthesized Topology (${routerCount}R, ${switchCount}SW, ${pcCount}PC)`,
-    summary: 'Hierarchical network architecture generated automatically with appropriate subnets, cabling, and gateway defaults.',
+    title: titleSummary,
+    summary: descriptionSummary,
     devices,
     links,
     source: 'offline',
   };
 }
+
+// -------------------------------------------------------------------------
+// INTERCONNECT TABLE SCHEDULE SYNTHESIZER
+// -------------------------------------------------------------------------
+
+export function isInterconnectTablePrompt(rawPrompt: string): boolean {
+  const pLower = rawPrompt.toLowerCase();
+  if (
+    (pLower.includes('switch name') || pLower.includes('switchname') || pLower.includes('trunkport') || pLower.includes('port descrption') || pLower.includes('port description')) &&
+    (pLower.includes('description') || pLower.includes('mode') || pLower.includes('port'))
+  ) {
+    return true;
+  }
+
+  const lines = rawPrompt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let matchCount = 0;
+  for (const line of lines) {
+    if (
+      /\b[A-Za-z0-9_-]+#?\b/.test(line) &&
+      /\b(Gi|Te|Fa|Po)\d*[\/\d+]*\b/i.test(line) &&
+      (/(\*\*\*|To_|full|1000Base|SFP|SFP-10GBase|a-full|CAB)/i.test(line) || line.includes('\t') || line.includes(','))
+    ) {
+      matchCount++;
+    }
+  }
+  return matchCount >= 3;
+}
+
+interface ParsedRow {
+  srcSwitch: string;
+  srcPort: string;
+  description: string;
+  mode: string;
+}
+
+function parseInterconnectRows(rawPrompt: string): ParsedRow[] {
+  const lines = rawPrompt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const rows: ParsedRow[] = [];
+
+  for (const line of lines) {
+    if (/^switch\s*name/i.test(line) || /^switchname/i.test(line) || /^trunkport/i.test(line)) continue;
+
+    let srcSwitch = '';
+    let srcPort = '';
+    let description = '';
+    let mode = '';
+
+    if (line.includes('\t')) {
+      const parts = line.split('\t').map((s) => s.trim());
+      srcSwitch = parts[0] || '';
+      srcPort = parts[1] || 'Gi0/1';
+      description = parts[2] || '';
+      mode = parts[3] || '';
+    } else if (line.includes('|')) {
+      const parts = line.split('|').map((s) => s.trim()).filter(Boolean);
+      srcSwitch = parts[0] || '';
+      srcPort = parts[1] || 'Gi0/1';
+      description = parts[2] || '';
+      mode = parts[3] || '';
+    } else if (line.includes(',')) {
+      const parts = line.split(',').map((s) => s.trim());
+      srcSwitch = parts[0] || '';
+      srcPort = parts[1] || 'Gi0/1';
+      description = parts[2] || '';
+      mode = parts[3] || '';
+    } else {
+      const srcMatch = line.match(/^([A-Za-z0-9_-]+#?)/);
+      if (!srcMatch) continue;
+      srcSwitch = srcMatch[1];
+      const rest = line.slice(srcMatch[0].length).trim();
+
+      const portMatch = rest.match(/^([A-Za-z0-9\/]+)/);
+      if (!portMatch) continue;
+      srcPort = portMatch[1];
+      const rest2 = rest.slice(portMatch[0].length).trim();
+
+      const descMatch = rest2.match(/^(\*{1,3}\s*.*?\s*\*{1,3}|To_[A-Za-z0-9_-]+\s*\*?|[A-Za-z0-9_-]+-AS\d+\s*\*?)/i);
+      if (descMatch) {
+        description = descMatch[1];
+        mode = rest2.slice(descMatch[0].length).trim();
+      } else {
+        const modeIdx = rest2.search(/(?:full|a-full|10G|1000Base|SFP|a-100)/i);
+        if (modeIdx > -1) {
+          description = rest2.slice(0, modeIdx).trim();
+          mode = rest2.slice(modeIdx).trim();
+        } else {
+          description = rest2;
+        }
+      }
+    }
+
+    srcSwitch = srcSwitch.replace(/#+$/, '').trim();
+    if (srcSwitch) {
+      rows.push({ srcSwitch, srcPort, description, mode });
+    }
+  }
+
+  return rows;
+}
+
+function parseTargetFromDescription(
+  description: string,
+  srcSwitchName: string
+): { targetDeviceName: string | null; targetPortName: string | null } {
+  if (!description) return { targetDeviceName: null, targetPortName: null };
+
+  const cleanDesc = description.replace(/^\*+|\*+$/g, '').trim();
+  if (!cleanDesc) return { targetDeviceName: null, targetPortName: null };
+
+  // 1. Core switch pattern e.g. Core-1/1/2, Core-2/0/7, Core-1/0/6
+  const coreMatch = cleanDesc.match(/Core-?(\d+)[_/\s-]*(\d+(?:[\/\d+]*))?/i);
+  if (coreMatch) {
+    const coreNum = coreMatch[1];
+    const portPart = coreMatch[2];
+    const targetDeviceName = `Core-${coreNum}`;
+    let targetPortName = 'Gi0/1';
+    if (portPart) {
+      if (portPart.includes('/')) {
+        targetPortName = `Gi${portPart}`;
+      } else {
+        targetPortName = `Gi${coreNum}/0/${portPart}`;
+      }
+    }
+    return { targetDeviceName, targetPortName };
+  }
+
+  // 2. Explicit device pattern e.g. To_FLR14-AS2, FLR13-AS2, Basement-AS2, GRD-AS2, FLR1-AS6
+  const deviceMatch = cleanDesc.match(/(?:To_)?([A-Za-z0-9_-]+-AS\d+|[A-Za-z0-9_-]+-A\d+)/i);
+  if (deviceMatch) {
+    let devName = deviceMatch[1].replace(/^To_/i, '').trim();
+    devName = devName.replace(/-A(\d+)/i, '-AS$1');
+    return { targetDeviceName: devName, targetPortName: null };
+  }
+
+  // 3. Port-only description e.g. ***Te2/0/27*** or ***Gi0/1***
+  const portOnlyMatch = cleanDesc.match(/^(Te|Gi|Fa|Po)\d*[\/\d+]*$/i);
+  if (portOnlyMatch) {
+    const targetPortName = portOnlyMatch[0];
+    let targetDeviceName: string | null = null;
+    const partnerMatch = srcSwitchName.match(/^([A-Za-z0-9_-]+-AS)(\d+)$/i);
+    if (partnerMatch) {
+      const prefix = partnerMatch[1];
+      const num = parseInt(partnerMatch[2], 10);
+      targetDeviceName = `${prefix}${num === 1 ? 2 : 1}`;
+    }
+    return { targetDeviceName, targetPortName };
+  }
+
+  return { targetDeviceName: null, targetPortName: null };
+}
+
+function determineCable(modeStr: string): 'fiber' | 'dac' | 'straight' {
+  const m = modeStr.toLowerCase();
+  if (m.includes('cab') || m.includes('cx')) return 'dac';
+  if (
+    m.includes('sfp') ||
+    m.includes('10g') ||
+    m.includes('1000base') ||
+    m.includes('lx') ||
+    m.includes('sx') ||
+    m.includes('sr') ||
+    m.includes('fiber')
+  ) {
+    return 'fiber';
+  }
+  return 'straight';
+}
+
+export function buildInterconnectTableTopology(rawPrompt: string): GeneratedTopologyResult {
+  const rows = parseInterconnectRows(rawPrompt);
+  const deviceMap = new Map<string, Device>();
+  const linkMap = new Map<string, Link>();
+  const portUsage = new Map<string, Set<string>>();
+
+  const getOrCreateDevice = (name: string): Device => {
+    const cleanName = name.replace(/#+$/, '').trim();
+    if (deviceMap.has(cleanName)) return deviceMap.get(cleanName)!;
+
+    const isCore = /^core[-_\s]*\d+/i.test(cleanName);
+    const devType = isCore ? 'l3switch' : 'switch';
+    const dev = createDevice(devType, cleanName, 400, 300);
+    deviceMap.set(cleanName, dev);
+    portUsage.set(cleanName, new Set());
+    return dev;
+  };
+
+  for (const row of rows) {
+    const srcDev = getOrCreateDevice(row.srcSwitch);
+
+    if (!srcDev.config.interfaces[row.srcPort]) {
+      srcDev.config.interfaces[row.srcPort] = {
+        name: row.srcPort,
+        mac: generateRandomMac(),
+        status: 'up',
+        speed: row.srcPort.toLowerCase().startsWith('te') ? 10000 : 1000,
+        mode: 'trunk',
+      };
+    } else {
+      srcDev.config.interfaces[row.srcPort].mode = 'trunk';
+      srcDev.config.interfaces[row.srcPort].status = 'up';
+    }
+    portUsage.get(srcDev.name)?.add(row.srcPort);
+
+    const { targetDeviceName, targetPortName } = parseTargetFromDescription(row.description, srcDev.name);
+
+    if (targetDeviceName) {
+      const targetDev = getOrCreateDevice(targetDeviceName);
+
+      let finalTargetPort = targetPortName;
+      if (!finalTargetPort) {
+        const usedPorts = portUsage.get(targetDev.name)!;
+        if (!usedPorts.has('Gi0/1') && srcDev.name !== targetDev.name) {
+          finalTargetPort = 'Gi0/1';
+        } else if (!usedPorts.has('Gi0/2')) {
+          finalTargetPort = 'Gi0/2';
+        } else {
+          finalTargetPort = `Gi0/${usedPorts.size + 1}`;
+        }
+      }
+
+      if (!targetDev.config.interfaces[finalTargetPort]) {
+        targetDev.config.interfaces[finalTargetPort] = {
+          name: finalTargetPort,
+          mac: generateRandomMac(),
+          status: 'up',
+          speed: finalTargetPort.toLowerCase().startsWith('te') ? 10000 : 1000,
+          mode: 'trunk',
+        };
+      } else {
+        targetDev.config.interfaces[finalTargetPort].mode = 'trunk';
+        targetDev.config.interfaces[finalTargetPort].status = 'up';
+      }
+      portUsage.get(targetDev.name)?.add(finalTargetPort);
+
+      const cable = determineCable(row.mode);
+
+      const linkKey =
+        [srcDev.id, targetDev.id].sort().join('___') + '::' + [row.srcPort, finalTargetPort].sort().join('___');
+      if (!linkMap.has(linkKey) && srcDev.id !== targetDev.id) {
+        linkMap.set(linkKey, {
+          id: `lnk_${srcDev.name.replace(/[^a-zA-Z0-9]/g, '_')}_${targetDev.name.replace(/[^a-zA-Z0-9]/g, '_')}_${linkMap.size}`,
+          fromDevice: srcDev.id,
+          fromPort: row.srcPort,
+          toDevice: targetDev.id,
+          toPort: finalTargetPort,
+          cable,
+        });
+      }
+    }
+  }
+
+  const allDevices = Array.from(deviceMap.values());
+  const coreDevs = allDevices.filter((d) => d.type === 'l3switch' || /^core/i.test(d.name));
+  const groundDevs = allDevices.filter((d) => /^grd/i.test(d.name) || /^ground/i.test(d.name));
+  const basementDevs = allDevices.filter((d) => /^basement/i.test(d.name) || /^bsm/i.test(d.name));
+  const floorDevs = allDevices.filter(
+    (d) => !coreDevs.includes(d) && !groundDevs.includes(d) && !basementDevs.includes(d)
+  );
+
+  // Core Tier (Top)
+  coreDevs.forEach((dev, idx) => {
+    const total = coreDevs.length;
+    const startX = 400 - (total - 1) * 110;
+    dev.x = startX + idx * 220;
+    dev.y = 100;
+  });
+
+  // Ground Tier
+  groundDevs.forEach((dev, idx) => {
+    dev.x = 160 + (idx % 6) * 150;
+    dev.y = 220 + Math.floor(idx / 6) * 120;
+  });
+
+  // Floor Tiers
+  floorDevs.sort((a, b) => {
+    const numA = parseInt((a.name.match(/flr(\d+)/i) || [])[1] || '0', 10);
+    const numB = parseInt((b.name.match(/flr(\d+)/i) || [])[1] || '0', 10);
+    if (numA !== numB) return numA - numB;
+    return a.name.localeCompare(b.name);
+  });
+
+  const floorStartY = groundDevs.length > 0 ? 340 : 240;
+  floorDevs.forEach((dev, idx) => {
+    const col = idx % 6;
+    const row = Math.floor(idx / 6);
+    dev.x = 160 + col * 150;
+    dev.y = floorStartY + row * 120;
+  });
+
+  // Basement Tier (Bottom)
+  const maxFloorY = floorDevs.length > 0 ? Math.max(...floorDevs.map((d) => d.y)) : floorStartY;
+  const basementStartY = maxFloorY + 140;
+  basementDevs.forEach((dev, idx) => {
+    dev.x = 160 + (idx % 6) * 150;
+    dev.y = basementStartY + Math.floor(idx / 6) * 120;
+  });
+
+  return {
+    title: 'Enterprise Switch Interconnect Schedule Topology',
+    summary: `Synthesized topology from interconnect schedule table containing ${allDevices.length} devices and ${linkMap.size} cabled trunk links.`,
+    devices: allDevices,
+    links: Array.from(linkMap.values()),
+    source: 'offline',
+  };
+}
+

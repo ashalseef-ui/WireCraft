@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Device, DeviceConfig } from '../../types/network';
 import { isValidIp } from '../../utils/ipUtils';
-import { Settings, Terminal, Globe } from 'lucide-react';
+import { Settings, Terminal, Globe, ShieldCheck, Lock, Wifi } from 'lucide-react';
 
 interface DesktopAppsTabProps {
   device: Device;
@@ -18,7 +18,14 @@ export const DesktopAppsTab: React.FC<DesktopAppsTabProps> = ({
   onRunPingSim,
   onRunDhcpSim,
 }) => {
-  const [desktopTool, setDesktopTool] = useState<'ip' | 'terminal' | 'browser'>('ip');
+  const [desktopTool, setDesktopTool] = useState<'ip' | 'terminal' | 'browser' | 'vpn'>('ip');
+
+  // VPN Client form state
+  const [vpnGatewayIp, setVpnGatewayIp] = useState(device.config.vpnClient?.serverIp || '203.0.113.1');
+  const [vpnGroup, setVpnGroup] = useState(device.config.vpnClient?.groupName || 'CORP-VPN');
+  const [vpnUsername, setVpnUsername] = useState(device.config.vpnClient?.username || 'remoteuser');
+  const [vpnPassword, setVpnPassword] = useState('');
+  const [vpnStatusMsg, setVpnStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Command prompt state
   const [cmdInput, setCmdInput] = useState('');
@@ -108,6 +115,13 @@ export const DesktopAppsTab: React.FC<DesktopAppsTabProps> = ({
         `   Default Gateway . . . . . . . . . : ${device.config.defaultGateway || '0.0.0.0'}`
       );
       out.push(`   DNS Server. . . . . . . . . . . . : ${device.config.dnsServer || '0.0.0.0'}`);
+      if (device.config.vpnClient?.connected) {
+        out.push('');
+        out.push(`VPN Tunnel Adapter (${device.config.vpnClient.groupName}):`);
+        out.push(`   Status. . . . . . . . . . . . . . : Connected to ${device.config.vpnClient.serverIp}`);
+        out.push(`   Virtual IPv4 Address. . . . . . . : ${device.config.vpnClient.tunnelIp || '172.16.99.10'}`);
+        out.push(`   Subnet Mask . . . . . . . . . . . : ${device.config.vpnClient.tunnelMask || '255.255.255.0'}`);
+      }
     } else if (lower === 'ipconfig /renew') {
       onRunDhcpSim(device.id);
       out.push('Renewing IP address from DHCP server...');
@@ -281,42 +295,184 @@ export const DesktopAppsTab: React.FC<DesktopAppsTabProps> = ({
     }
   };
 
+  // VPN Client handlers
+  const handleVpnConnect = (e: React.FormEvent) => {
+    e.preventDefault();
+    const gwIp = vpnGatewayIp.trim();
+    const grp = vpnGroup.trim();
+    const user = vpnUsername.trim();
+    const pwd = vpnPassword;
+
+    if (!gwIp || !isValidIp(gwIp)) {
+      setVpnStatusMsg({ kind: 'err', text: 'Enter a valid VPN Gateway IPv4 address.' });
+      return;
+    }
+
+    const gatewayDev = allDevices.find((d) =>
+      Object.values(d.config.interfaces || {}).some((i) => i.ip === gwIp && i.status === 'up')
+    );
+
+    if (!gatewayDev) {
+      setVpnStatusMsg({
+        kind: 'err',
+        text: `No reachable gateway interface found with IP ${gwIp}. Check interface IP & no shutdown.`,
+      });
+      return;
+    }
+
+    const ra = gatewayDev.config.remoteAccessVpn;
+    if (!ra || !ra.enabled) {
+      setVpnStatusMsg({
+        kind: 'err',
+        text: `${gatewayDev.name} does not have Remote Access VPN enabled yet. Run 'crypto vpn remote-access group ${grp}' and 'enable'.`,
+      });
+      return;
+    }
+
+    if (ra.groupName.toLowerCase() !== grp.toLowerCase()) {
+      setVpnStatusMsg({
+        kind: 'err',
+        text: `Tunnel group mismatch. Gateway expects "${ra.groupName}".`,
+      });
+      return;
+    }
+
+    const userRecord = gatewayDev.config.localUsers?.[user];
+    if (!userRecord || (userRecord.password && userRecord.password !== pwd)) {
+      setVpnStatusMsg({
+        kind: 'err',
+        text: `Authentication failed for "${user}". Verify local username & secret on ${gatewayDev.name}.`,
+      });
+      return;
+    }
+
+    // Allocate virtual tunnel IP from pool
+    const startParts = (ra.poolStartIp || '172.16.99.10').split('.').map((n) => parseInt(n, 10));
+    const existingCount = (ra.connectedClients || []).filter((c) => c.username !== user).length;
+    const assignedIp =
+      startParts.length === 4 && !startParts.some(isNaN)
+        ? `${startParts[0]}.${startParts[1]}.${startParts[2]}.${Math.min(254, startParts[3] + existingCount)}`
+        : ra.poolStartIp || '172.16.99.10';
+
+    const localIfaceIp = Object.values(device.config.interfaces || {})[0]?.ip || '198.51.100.50';
+    const nowStr = new Date().toLocaleTimeString();
+
+    const updatedClients = [
+      ...(ra.connectedClients || []).filter((c) => c.username !== user),
+      {
+        username: user,
+        assignedIp,
+        publicIp: localIfaceIp,
+        connectedAt: nowStr,
+      },
+    ];
+
+    onUpdateDeviceConfig(gatewayDev.id, {
+      ...gatewayDev.config,
+      remoteAccessVpn: {
+        ...ra,
+        connectedClients: updatedClients,
+      },
+    });
+
+    onUpdateDeviceConfig(device.id, {
+      ...device.config,
+      vpnClient: {
+        connected: true,
+        serverIp: gwIp,
+        groupName: ra.groupName,
+        username: user,
+        tunnelIp: assignedIp,
+        tunnelMask: ra.poolMask || '255.255.255.0',
+        connectedAt: nowStr,
+      },
+    });
+
+    setVpnStatusMsg({
+      kind: 'ok',
+      text: `Encrypted ${ra.authProtocol === 'ikev2' ? 'IKEv2' : 'SSL/TLS'} tunnel established. Virtual IP: ${assignedIp}`,
+    });
+  };
+
+  const handleVpnDisconnect = () => {
+    const gwIp = device.config.vpnClient?.serverIp;
+    const user = device.config.vpnClient?.username;
+    if (gwIp && user) {
+      const gatewayDev = allDevices.find((d) =>
+        Object.values(d.config.interfaces || {}).some((i) => i.ip === gwIp)
+      );
+      if (gatewayDev?.config.remoteAccessVpn) {
+        onUpdateDeviceConfig(gatewayDev.id, {
+          ...gatewayDev.config,
+          remoteAccessVpn: {
+            ...gatewayDev.config.remoteAccessVpn,
+            connectedClients: (gatewayDev.config.remoteAccessVpn.connectedClients || []).filter(
+              (c) => c.username !== user
+            ),
+          },
+        });
+      }
+    }
+
+    onUpdateDeviceConfig(device.id, {
+      ...device.config,
+      vpnClient: {
+        connected: false,
+        serverIp: vpnGatewayIp,
+        groupName: vpnGroup,
+        username: vpnUsername,
+      },
+    });
+    setVpnStatusMsg({ kind: 'ok', text: 'VPN session disconnected cleanly.' });
+  };
+
   return (
     <div className="flex-1 flex flex-col p-4 bg-slate-950 text-slate-200">
       {/* Desktop Tool Switcher */}
       <div className="flex gap-2 mb-4">
         <button
           onClick={() => setDesktopTool('ip')}
-          className={`flex-1 p-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`flex-1 p-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             desktopTool === 'ip'
               ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
               : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
           }`}
         >
           <Settings className="w-3.5 h-3.5" />
-          IP Configuration
+          IP Config
         </button>
         <button
           onClick={() => setDesktopTool('terminal')}
-          className={`flex-1 p-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`flex-1 p-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             desktopTool === 'terminal'
               ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
               : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
           }`}
         >
           <Terminal className="w-3.5 h-3.5" />
-          Command Prompt
+          Terminal
         </button>
         <button
           onClick={() => setDesktopTool('browser')}
-          className={`flex-1 p-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`flex-1 p-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             desktopTool === 'browser'
               ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
               : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
           }`}
         >
           <Globe className="w-3.5 h-3.5" />
-          Web Browser
+          Browser
+        </button>
+        <button
+          onClick={() => setDesktopTool('vpn')}
+          className={`flex-1 p-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            desktopTool === 'vpn'
+              ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          VPN Client
         </button>
       </div>
 
@@ -525,6 +681,126 @@ export const DesktopAppsTab: React.FC<DesktopAppsTabProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Desktop Tool 4: Remote Access VPN Client */}
+      {desktopTool === 'vpn' && (
+        <div className="flex-1 bg-slate-900/80 p-4 rounded-xl border border-slate-800 space-y-4 overflow-y-auto custom-scrollbar">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-sky-400" />
+              <span className="text-xs font-bold text-white">Remote Access VPN Client</span>
+            </div>
+            <span
+              className={`text-[11px] font-mono font-semibold flex items-center gap-1.5 ${
+                device.config.vpnClient?.connected ? 'text-emerald-400' : 'text-slate-400'
+              }`}
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              {device.config.vpnClient?.connected ? 'CONNECTED' : 'DISCONNECTED'}
+            </span>
+          </div>
+
+          {device.config.vpnClient?.connected ? (
+            <div className="space-y-3">
+              <div className="p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30 space-y-2 text-xs font-mono">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Gateway IP:</span>
+                  <span className="text-white font-semibold">{device.config.vpnClient.serverIp}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Tunnel Group:</span>
+                  <span className="text-sky-300">{device.config.vpnClient.groupName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Authenticated User:</span>
+                  <span className="text-slate-200">{device.config.vpnClient.username}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Assigned Virtual IP:</span>
+                  <span className="text-emerald-400 font-bold tabular-nums">
+                    {device.config.vpnClient.tunnelIp}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleVpnDisconnect}
+                className="w-full py-2 px-4 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 text-xs font-bold cursor-pointer transition-colors"
+              >
+                Disconnect VPN Tunnel
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleVpnConnect} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">VPN Gateway IP</label>
+                  <input
+                    type="text"
+                    value={vpnGatewayIp}
+                    onChange={(e) => setVpnGatewayIp(e.target.value)}
+                    placeholder="203.0.113.1"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">Tunnel Group</label>
+                  <input
+                    type="text"
+                    value={vpnGroup}
+                    onChange={(e) => setVpnGroup(e.target.value)}
+                    placeholder="CORP-VPN"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">Username</label>
+                  <input
+                    type="text"
+                    value={vpnUsername}
+                    onChange={(e) => setVpnUsername(e.target.value)}
+                    placeholder="remoteuser"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">Password</label>
+                  <input
+                    type="password"
+                    value={vpnPassword}
+                    onChange={(e) => setVpnPassword(e.target.value)}
+                    placeholder="vpnpass123"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2 px-4 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                Connect to VPN Gateway
+              </button>
+            </form>
+          )}
+
+          {vpnStatusMsg && (
+            <div
+              className={`p-2.5 rounded-lg border text-xs ${
+                vpnStatusMsg.kind === 'ok'
+                  ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-300'
+                  : 'bg-rose-950/30 border-rose-500/30 text-rose-300'
+              }`}
+            >
+              {vpnStatusMsg.text}
+            </div>
+          )}
         </div>
       )}
     </div>

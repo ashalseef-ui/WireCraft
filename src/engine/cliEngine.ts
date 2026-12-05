@@ -95,6 +95,14 @@ export function getPrompt(device: Device, session: CliSession): string {
       return `${host}(config-std-nacl)#`;
     case 'config-ext-nacl':
       return `${host}(config-ext-nacl)#`;
+    case 'config-isakmp':
+      return `${host}(config-isakmp)#`;
+    case 'config-transform':
+      return `${host}(cfg-crypto-trans)#`;
+    case 'config-cryptomap':
+      return `${host}(config-crypto-map)#`;
+    case 'config-vpn-group':
+      return `${host}(config-vpn-group)#`;
     default:
       return `${host}>`;
   }
@@ -209,14 +217,23 @@ export function executeCliCommand(
   }
 
   // Navigation commands across modes
+  const clearSubmodePointers = (s: CliSession) => {
+    s.currentInterface = undefined;
+    s.currentInterfaceRange = undefined;
+    s.currentOspfProcess = undefined;
+    s.currentDhcpPool = undefined;
+    s.currentVlan = undefined;
+    s.currentAcl = undefined;
+    s.currentIsakmpPriority = undefined;
+    s.currentTransformSet = undefined;
+    s.currentCryptoMap = undefined;
+    s.currentCryptoMapSeq = undefined;
+    s.currentVpnGroup = undefined;
+  };
+
   if (cmd === 'logout') {
     newSession.mode = 'user';
-    newSession.currentInterface = undefined;
-    newSession.currentInterfaceRange = undefined;
-    newSession.currentOspfProcess = undefined;
-    newSession.currentDhcpPool = undefined;
-    newSession.currentVlan = undefined;
-    newSession.currentAcl = undefined;
+    clearSubmodePointers(newSession);
     return { output: '\n[Connection to device closed]', newSession };
   }
 
@@ -234,24 +251,14 @@ export function executeCliCommand(
     }
     // Submodes back to global config
     newSession.mode = 'config';
-    newSession.currentInterface = undefined;
-    newSession.currentInterfaceRange = undefined;
-    newSession.currentOspfProcess = undefined;
-    newSession.currentDhcpPool = undefined;
-    newSession.currentVlan = undefined;
-    newSession.currentAcl = undefined;
+    clearSubmodePointers(newSession);
     return { output: '', newSession };
   }
 
   if (cmd === 'end') {
     if (session.mode !== 'user') {
       newSession.mode = 'priv';
-      newSession.currentInterface = undefined;
-      newSession.currentInterfaceRange = undefined;
-      newSession.currentOspfProcess = undefined;
-      newSession.currentDhcpPool = undefined;
-      newSession.currentVlan = undefined;
-      newSession.currentAcl = undefined;
+      clearSubmodePointers(newSession);
     }
     return { output: '', newSession };
   }
@@ -294,6 +301,9 @@ export function executeCliCommand(
 
   // PRIVILEGED EXEC MODE
   if (session.mode === 'priv') {
+    if (cmd === 'enable' || cmd === 'en') {
+      return { output: '', newSession };
+    }
     if (cmd === 'disable') {
       newSession.mode = 'user';
       return { output: '', newSession };

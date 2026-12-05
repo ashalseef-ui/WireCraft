@@ -7,19 +7,19 @@ import { LivingNetworkState } from '../../engine/livingNetworkEngine';
 interface CanvasLinksOverlayProps {
   devices: Device[];
   links: Link[];
-  selectedLinkId: string | null;
+  selectedLinkIds: string[];
   stpState: StpTopologyState;
   currentSimStep: SimulationStep | null;
   rubberBand: { x1: number; y1: number; x2: number; y2: number } | null;
   livingNetworkState?: LivingNetworkState;
-  onSelectLink: (linkId: string) => void;
-  onSelectDevice: (deviceId: string | null) => void;
+  onSelectLink: (linkId: string | null, additive?: boolean) => void;
+  onSelectDevice: (deviceId: string | null, additive?: boolean) => void;
 }
 
 export const CanvasLinksOverlay: React.FC<CanvasLinksOverlayProps> = ({
   devices,
   links,
-  selectedLinkId,
+  selectedLinkIds,
   stpState,
   currentSimStep,
   rubberBand,
@@ -147,7 +147,8 @@ export const CanvasLinksOverlay: React.FC<CanvasLinksOverlayProps> = ({
         strokeColor = '#3b82f6'; // blue for straight-through
       }
 
-      if (link.id === selectedLinkId) {
+      const isSelected = selectedLinkIds.includes(link.id);
+      if (isSelected) {
         strokeColor = isLinkDown ? '#f87171' : '#38bdf8'; // bright highlight when selected
       }
 
@@ -185,6 +186,7 @@ export const CanvasLinksOverlay: React.FC<CanvasLinksOverlayProps> = ({
         isIpMismatch,
         isStpBlocked,
         isMismatch,
+        isLinkSelected: isSelected,
         isSimulatingOnThisLink,
         netMetric,
         linkParticles,
@@ -192,7 +194,7 @@ export const CanvasLinksOverlay: React.FC<CanvasLinksOverlayProps> = ({
         midY: (cAy + cBy) / 2,
       };
     });
-  }, [devices, links, selectedLinkId, stpState, currentSimStep, livingNetworkState]);
+  }, [devices, links, selectedLinkIds, stpState, currentSimStep, livingNetworkState]);
 
   return (
     <>
@@ -203,6 +205,7 @@ export const CanvasLinksOverlay: React.FC<CanvasLinksOverlayProps> = ({
           <g key={rl.link.id} className="pointer-events-auto">
             {/* Invisible thicker stroke for easy clicking/selecting */}
             <line
+              data-canvas-link="true"
               x1={rl.lineX1}
               y1={rl.lineY1}
               x2={rl.lineX2}
@@ -210,29 +213,38 @@ export const CanvasLinksOverlay: React.FC<CanvasLinksOverlayProps> = ({
               stroke="transparent"
               strokeWidth={14}
               className="cursor-pointer"
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                onSelectLink(rl.link.id);
-                onSelectDevice(null);
+                const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+                onSelectLink(rl.link.id, additive);
+                if (!additive) {
+                  onSelectDevice(null);
+                }
               }}
             />
 
             {/* Visible Cable wire */}
             <line
+              data-canvas-link="true"
               x1={rl.lineX1}
               y1={rl.lineY1}
               x2={rl.lineX2}
               y2={rl.lineY2}
               stroke={rl.strokeColor}
-              strokeWidth={rl.link.id === selectedLinkId ? 3.5 : 2.5}
+              strokeWidth={rl.isLinkSelected ? 3.5 : 2.5}
               strokeDasharray={rl.strokeDash}
               strokeLinecap="round"
-              filter={rl.link.id === selectedLinkId ? 'url(#glow)' : undefined}
+              filter={rl.isLinkSelected ? 'url(#glow)' : undefined}
               className="cursor-pointer transition-colors"
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                onSelectLink(rl.link.id);
-                onSelectDevice(null);
+                const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+                onSelectLink(rl.link.id, additive);
+                if (!additive) {
+                  onSelectDevice(null);
+                }
               }}
             />
 

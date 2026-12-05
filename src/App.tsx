@@ -8,6 +8,7 @@ import {
   DeviceWindowState,
   SimulationStep,
   StpTopologyState,
+  LabStep,
 } from './types/network';
 import { createDevice, validateCabling } from './engine/deviceSpecs';
 import { calculatePvst } from './engine/stpEngine';
@@ -43,7 +44,13 @@ import { LivingNetworkPanel } from './components/LivingNetworkPanel';
 import { livingNetworkEngine, LivingNetworkState, TrafficType } from './engine/livingNetworkEngine';
 import { audioEngine } from './utils/audioEffects';
 import { workerBridge } from './engine/workerBridge';
-import { BlastRadiusImpact, analyzeBlastRadius } from './engine/cliEngine';
+import {
+  BlastRadiusImpact,
+  analyzeBlastRadius,
+  createCliSession,
+  executeCliCommand,
+  getPrompt,
+} from './engine/cliEngine';
 import { IncidentScenario } from './data/incidentScenarios';
 import { UnsavedChangesModal } from './components/UnsavedChangesModal';
 import { ElonAutopilotModal } from './components/ElonAutopilotModal';
@@ -53,6 +60,13 @@ import { NextGenSuiteModal } from './components/NextGenSuiteModal';
 import { NetDevOpsModal } from './components/NetDevOpsModal';
 import { BgpFabricModal } from './components/BgpFabricModal';
 import { applyArchitectureLayout, ArchitecturePattern } from './utils/topologyAutoArchitect';
+import {
+  AlignMode,
+  CanvasToolMode,
+  alignSelectedDevices,
+  duplicateSelectedTopology,
+  selectSimilarTypeDevices,
+} from './utils/canvasSelection';
 import { downloadPcap } from './engine/pcapExporter';
 import { X, Flame, CheckCircle2 } from 'lucide-react';
 
@@ -106,9 +120,10 @@ export default function App() {
     }
   }, [history, historyIndex]);
 
-  // Selections
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
-  const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
+  // Selections (supports multi-select, marquee drag-select, and Select All)
+  const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
+  const [selectedLinkIds, setSelectedLinkIds] = useState<string[]>([]);
+  const [canvasToolMode, setCanvasToolMode] = useState<CanvasToolMode>('select');
 
   // Cabling Tool State
   const [activeCableType, setActiveCableType] = useState<CableType | null>(null);
@@ -273,9 +288,17 @@ export default function App() {
 
   // Active Incident Scenario
   const [activeIncident, setActiveIncident] = useState<IncidentScenario | null>(null);
-  // Active Lab Scenario
+  // Active Lab Scenario & Interactive Demo State
   const [activeLabId, setActiveLabId] = useState<string | null>(null);
+  const [autoPlayDemoTrigger, setAutoPlayDemoTrigger] = useState<number>(0);
+  const [highlightedDemoDeviceName, setHighlightedDemoDeviceName] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Fresh refs for async interactive walkthroughs (avoid stale state across sequential steps)
+  const devicesRef = useRef<Device[]>(devices);
+  devicesRef.current = devices;
+  const linksRef = useRef<Link[]>(links);
+  linksRef.current = links;
 
   const handleDeployIncident = (incident: IncidentScenario) => {
     const topo = incident.initialTopology();
@@ -284,8 +307,8 @@ export default function App() {
     setActiveIncident(incident);
     audioEngine.playAlarmChime();
     setSimulationSteps([]);
-    setSelectedDeviceId(null);
-    setSelectedLinkId(null);
+    setSelectedDeviceIds([]);
+    setSelectedLinkIds([]);
     pushHistory(topo.devices, topo.links);
   };
 
@@ -301,8 +324,8 @@ export default function App() {
       setDeviceWindows({});
       setSimulationSteps([]);
       setActiveIncident(null);
-      setSelectedDeviceId(null);
-      setSelectedLinkId(null);
+      setSelectedDeviceIds([]);
+      setSelectedLinkIds([]);
       pushHistory(newDevices, newLinks);
     } else {
       const offsetX = 80;
@@ -368,8 +391,8 @@ export default function App() {
       setDeviceWindows({});
       setSimulationSteps([]);
       setActiveIncident(null);
-      setSelectedDeviceId(null);
-      setSelectedLinkId(null);
+      setSelectedDeviceIds([]);
+      setSelectedLinkIds([]);
       pushHistory(topo.devices, topo.links);
       setHasUnsavedChanges(false);
 
@@ -469,7 +492,11 @@ export default function App() {
   }, [isSimPlaying, simulationSteps, simSpeed]);
 
   // Open Device Inspector Window
-  const handleOpenDevice = (deviceId: string) => {
+  const handleOpenDevice = (deviceId: string, preferredTab?: 'cli' | 'desktop') => {
+    const targetDev = devices.find((d) => d.id === deviceId);
+    const defaultTab: 'cli' | 'desktop' =
+      preferredTab ||
+      (targetDev && (targetDev.type === 'pc' || targetDev.type === 'laptop') ? 'desktop' : 'cli');
     const existing = deviceWindows[deviceId];
     if (existing) {
       setDeviceWindows({
@@ -478,6 +505,7 @@ export default function App() {
           ...existing,
           minimized: false,
           zIndex: Date.now(),
+          activeTab: preferredTab || existing.activeTab,
         },
       });
       return;
@@ -494,13 +522,258 @@ export default function App() {
       minimized: false,
       maximized: false,
       zIndex: Date.now(),
-      activeTab: 'cli',
+      activeTab: defaultTab,
     };
 
     setDeviceWindows({
       ...deviceWindows,
       [deviceId]: newWin,
     });
+  };
+
+  // Focus a lab device window by name/hostname on a requested tab
+  const handleFocusDeviceWindow = (deviceName: string, tab: 'cli' | 'desktop') => {
+    const dev = devicesRef.current.find(
+      (d) =>
+        d.name.toLowerCase() === deviceName.toLowerCase() ||
+        d.config.hostname.toLowerCase() === deviceName.toLowerCase()
+    );
+    if (dev) {
+      handleOpenDevice(dev.id, tab);
+    }
+  };
+
+  // Run verification ping simulation by source device name
+  const handleTriggerVerifyPing = (srcDeviceName: string, dstIp: string) => {
+    const dev = devicesRef.current.find(
+      (d) =>
+        d.name.toLowerCase() === srcDeviceName.toLowerCase() ||
+        d.config.hostname.toLowerCase() === srcDeviceName.toLowerCase()
+    );
+    if (dev) {
+      handleRunPingSim(dev.id, dstIp, devicesRef.current, linksRef.current);
+    }
+  };
+
+  // Execute any interactive Learning Sim step (CLI, Desktop IP, DHCP DORA, VPN Client, Verify+Ping)
+  const handleExecuteLabStep = async (
+    step: LabStep,
+    options?: {
+      onLine?: (transcriptLine: string) => void;
+      delayMs?: number;
+    }
+  ): Promise<{ output: string }> => {
+    setHighlightedDemoDeviceName(step.targetDevice);
+    const delayMs = options?.delayMs ?? 0;
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const emit = (line: string) => {
+      options?.onLine?.(line);
+      return line;
+    };
+
+    const transcript: string[] = [];
+    let currentDevices: Device[] = deepClone(devicesRef.current);
+    const currentLinks: Link[] = linksRef.current;
+
+    const findByName = (list: Device[], name: string) =>
+      list.find(
+        (d) =>
+          d.name.toLowerCase() === name.toLowerCase() ||
+          d.config.hostname.toLowerCase() === name.toLowerCase()
+      );
+
+    // 1. CLI execution (works for 'cli' and 'verify' steps with commands)
+    if (step.commands && step.commands.length > 0) {
+      let currentDev = findByName(currentDevices, step.targetDevice);
+      if (!currentDev) {
+        const msg = emit(`Device "${step.targetDevice}" not found in topology.`);
+        return { output: msg };
+      }
+
+      let session = createCliSession();
+      for (const cmd of step.commands) {
+        if (delayMs > 0) await sleep(delayMs);
+
+        const promptStr = getPrompt(currentDev, session);
+        const cmdLine = emit(`${promptStr} ${cmd}`);
+        transcript.push(cmdLine);
+
+        const res = executeCliCommand(
+          cmd,
+          currentDev,
+          currentDevices,
+          session,
+          (updatedCfg) => {
+            currentDev = { ...currentDev!, config: updatedCfg };
+            currentDevices = currentDevices.map((d) =>
+              d.id === currentDev!.id ? currentDev! : d
+            );
+          },
+          currentLinks
+        );
+        session = res.newSession;
+
+        if (res.output.trim()) {
+          const outText = res.output.trimEnd();
+          emit(outText);
+          transcript.push(outText);
+        }
+
+        devicesRef.current = currentDevices;
+        setDevices(currentDevices);
+      }
+      setHasUnsavedChanges(true);
+    }
+
+    // 2. Desktop static IP / gateway / DNS configuration
+    if (step.targetActionType === 'desktop-ip' && step.desktopIpConfig) {
+      const pc = findByName(currentDevices, step.targetDevice);
+      if (pc) {
+        const port =
+          step.desktopIpConfig.port || Object.keys(pc.config.interfaces)[0] || 'Fa0/0';
+        const ifaces = { ...pc.config.interfaces };
+        ifaces[port] = {
+          ...(ifaces[port] || { name: port, mac: '00:1c:b1:00:00:01', speed: 100 }),
+          ip: step.desktopIpConfig.ip,
+          mask: step.desktopIpConfig.mask,
+          status: 'up',
+        };
+        const updatedPc: Device = {
+          ...pc,
+          config: {
+            ...pc.config,
+            isDhcpClient: false,
+            interfaces: ifaces,
+            defaultGateway: step.desktopIpConfig.gateway ?? pc.config.defaultGateway,
+            dnsServer: step.desktopIpConfig.dns ?? pc.config.dnsServer,
+          },
+        };
+        currentDevices = currentDevices.map((d) => (d.id === updatedPc.id ? updatedPc : d));
+        devicesRef.current = currentDevices;
+        setDevices(currentDevices);
+        setHasUnsavedChanges(true);
+
+        const line = emit(
+          `[Desktop IP] ${pc.name} (${port}) -> ${step.desktopIpConfig.ip} / ${step.desktopIpConfig.mask}${
+            step.desktopIpConfig.gateway ? ` (GW ${step.desktopIpConfig.gateway})` : ''
+          }`
+        );
+        transcript.push(line);
+      }
+    }
+
+    // 3. Desktop DHCP DORA Client Lease
+    if (step.targetActionType === 'desktop-dhcp') {
+      const pc = findByName(currentDevices, step.targetDevice);
+      if (pc) {
+        const line = emit(
+          `[DHCP Client] Broadcasting DHCP Discover from ${pc.name} -> Offer -> Request -> ACK`
+        );
+        transcript.push(line);
+        await handleRunDhcpSim(pc.id, currentDevices, currentLinks);
+        currentDevices = deepClone(devicesRef.current);
+      }
+    }
+
+    // 4. Desktop Remote Access VPN Client Connection
+    if (step.targetActionType === 'desktop-vpn' && step.vpnConnectConfig) {
+      const { serverIp, groupName, username, password } = step.vpnConnectConfig;
+      const laptop = findByName(currentDevices, step.targetDevice);
+      const gatewayDev = currentDevices.find((d) =>
+        Object.values(d.config.interfaces || {}).some((i) => i.ip === serverIp && i.status === 'up')
+      );
+
+      if (laptop && gatewayDev?.config.remoteAccessVpn?.enabled) {
+        const ra = gatewayDev.config.remoteAccessVpn;
+        const userRecord = gatewayDev.config.localUsers?.[username];
+        if (
+          ra.groupName.toLowerCase() === groupName.toLowerCase() &&
+          userRecord &&
+          (!userRecord.password || userRecord.password === password)
+        ) {
+          const startParts = (ra.poolStartIp || '172.16.99.10')
+            .split('.')
+            .map((n) => parseInt(n, 10));
+          const existingCount = (ra.connectedClients || []).filter(
+            (c) => c.username !== username
+          ).length;
+          const assignedIp =
+            startParts.length === 4 && !startParts.some(isNaN)
+              ? `${startParts[0]}.${startParts[1]}.${startParts[2]}.${Math.min(
+                  254,
+                  startParts[3] + existingCount
+                )}`
+              : ra.poolStartIp || '172.16.99.10';
+          const localIfaceIp =
+            Object.values(laptop.config.interfaces || {})[0]?.ip || '198.51.100.50';
+          const nowStr = new Date().toLocaleTimeString();
+
+          const updatedClients = [
+            ...(ra.connectedClients || []).filter((c) => c.username !== username),
+            { username, assignedIp, publicIp: localIfaceIp, connectedAt: nowStr },
+          ];
+
+          currentDevices = currentDevices.map((d) => {
+            if (d.id === gatewayDev.id) {
+              return {
+                ...d,
+                config: {
+                  ...d.config,
+                  remoteAccessVpn: { ...ra, connectedClients: updatedClients },
+                },
+              };
+            }
+            if (d.id === laptop.id) {
+              return {
+                ...d,
+                config: {
+                  ...d.config,
+                  vpnClient: {
+                    connected: true,
+                    serverIp,
+                    groupName: ra.groupName,
+                    username,
+                    tunnelIp: assignedIp,
+                    tunnelMask: ra.poolMask || '255.255.255.0',
+                    connectedAt: nowStr,
+                  },
+                },
+              };
+            }
+            return d;
+          });
+
+          devicesRef.current = currentDevices;
+          setDevices(currentDevices);
+          setHasUnsavedChanges(true);
+
+          const msg = emit(
+            `[VPN Client] ${laptop.name} authenticated (${username}@${groupName}) -> Tunnel UP (${assignedIp})`
+          );
+          transcript.push(msg);
+        }
+      }
+    }
+
+    // 5. Optional end-to-end live canvas packet trace
+    if (step.verifyPing) {
+      const srcDev = findByName(devicesRef.current, step.verifyPing.srcDevice);
+      if (srcDev) {
+        if (delayMs > 0) await sleep(delayMs);
+        await handleRunPingSim(
+          srcDev.id,
+          step.verifyPing.dstIp,
+          devicesRef.current,
+          linksRef.current
+        );
+        const pingMsg = emit(
+          `[Packet Flow] Animated trace launched: ${step.verifyPing.srcDevice} -> ${step.verifyPing.dstIp}`
+        );
+        transcript.push(pingMsg);
+      }
+    }
+
+    return { output: transcript.join('\n') };
   };
 
   const handleCloseWindow = (winId: string) => {
@@ -592,40 +865,153 @@ export default function App() {
     pushHistory(nextDevices, links);
   };
 
-  // Move Device
-  const handleMoveDevice = (id: string, x: number, y: number) => {
-    setDevices((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, x, y } : d))
-    );
-  };
-
-  // Delete Selected Device or Cable
-  const handleDeleteSelected = useCallback(() => {
-    if (selectedDeviceId) {
-      const nextDevices = devices.filter((d) => d.id !== selectedDeviceId);
-      const nextLinks = links.filter(
-        (l) => l.fromDevice !== selectedDeviceId && l.toDevice !== selectedDeviceId
-      );
-      setDevices(nextDevices);
-      setLinks(nextLinks);
-      setSelectedDeviceId(null);
-      handleCloseWindow(`win_${selectedDeviceId}`);
-      pushHistory(nextDevices, nextLinks);
-    } else if (selectedLinkId) {
-      const nextLinks = links.filter((l) => l.id !== selectedLinkId);
-      setLinks(nextLinks);
-      setSelectedLinkId(null);
-      pushHistory(devices, nextLinks);
+  // Selection Actions
+  const handleSelectDevice = useCallback((id: string | null, additive = false) => {
+    if (id === null) {
+      if (!additive) {
+        setSelectedDeviceIds([]);
+      }
+      return;
     }
-  }, [selectedDeviceId, selectedLinkId, devices, links, pushHistory]);
+    if (additive) {
+      setSelectedDeviceIds((prev) =>
+        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      );
+    } else {
+      setSelectedDeviceIds([id]);
+      setSelectedLinkIds([]);
+    }
+  }, []);
+
+  const handleSelectLink = useCallback((id: string | null, additive = false) => {
+    if (id === null) {
+      if (!additive) {
+        setSelectedLinkIds([]);
+      }
+      return;
+    }
+    if (additive) {
+      setSelectedLinkIds((prev) =>
+        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      );
+    } else {
+      setSelectedLinkIds([id]);
+      setSelectedDeviceIds([]);
+    }
+  }, []);
+
+  const handleSetSelection = useCallback((deviceIds: string[], linkIds: string[]) => {
+    setSelectedDeviceIds(deviceIds);
+    setSelectedLinkIds(linkIds);
+  }, []);
+
+  const handleSelectAll = useCallback(() => {
+    setSelectedDeviceIds(devices.map((d) => d.id));
+    setSelectedLinkIds(links.map((l) => l.id));
+  }, [devices, links]);
+
+  const handleInvertSelection = useCallback(() => {
+    const currentSet = new Set(selectedDeviceIds);
+    setSelectedDeviceIds(devices.filter((d) => !currentSet.has(d.id)).map((d) => d.id));
+    setSelectedLinkIds([]);
+  }, [devices, selectedDeviceIds]);
+
+  const handleSelectSimilarType = useCallback(() => {
+    setSelectedDeviceIds((prev) => selectSimilarTypeDevices(devices, prev));
+  }, [devices]);
+
+  // Group Move Devices
+  const handleMoveDevices = useCallback((updates: { id: string; x: number; y: number }[]) => {
+    if (updates.length === 0) return;
+    const posMap = new Map(updates.map((u) => [u.id, { x: u.x, y: u.y }]));
+    setDevices((prev) => {
+      const next = prev.map((d) => {
+        const pos = posMap.get(d.id);
+        return pos ? { ...d, x: pos.x, y: pos.y } : d;
+      });
+      devicesRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleCommitMoveDevices = useCallback(() => {
+    pushHistory(devicesRef.current, linksRef.current);
+  }, [pushHistory]);
+
+  // Align / Distribute / Snap Grid Selected Devices
+  const handleAlignSelected = useCallback(
+    (mode: AlignMode) => {
+      if (selectedDeviceIds.length === 0) return;
+      const updatedDevices = alignSelectedDevices(devices, selectedDeviceIds, mode);
+      devicesRef.current = updatedDevices;
+      setDevices(updatedDevices);
+      pushHistory(updatedDevices, links);
+    },
+    [devices, links, selectedDeviceIds, pushHistory]
+  );
+
+  // Duplicate Selected Devices & Internal Links
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedDeviceIds.length === 0) return;
+    const { newDevices, newLinks, newDeviceIds, newLinkIds } = duplicateSelectedTopology(
+      devices,
+      links,
+      selectedDeviceIds
+    );
+    if (newDevices.length === 0) return;
+    const nextDevices = [...devices, ...newDevices];
+    const nextLinks = [...links, ...newLinks];
+    devicesRef.current = nextDevices;
+    linksRef.current = nextLinks;
+    setDevices(nextDevices);
+    setLinks(nextLinks);
+    setSelectedDeviceIds(newDeviceIds);
+    setSelectedLinkIds(newLinkIds);
+    pushHistory(nextDevices, nextLinks);
+  }, [devices, links, selectedDeviceIds, pushHistory]);
+
+  // Delete Selected Devices or Cables (Bulk Delete)
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedDeviceIds.length === 0 && selectedLinkIds.length === 0) return;
+
+    const deletedDevSet = new Set(selectedDeviceIds);
+    const deletedLinkSet = new Set(selectedLinkIds);
+
+    const nextDevices = devices.filter((d) => !deletedDevSet.has(d.id));
+    const nextLinks = links.filter(
+      (l) =>
+        !deletedLinkSet.has(l.id) &&
+        !deletedDevSet.has(l.fromDevice) &&
+        !deletedDevSet.has(l.toDevice)
+    );
+
+    devicesRef.current = nextDevices;
+    linksRef.current = nextLinks;
+    setDevices(nextDevices);
+    setLinks(nextLinks);
+    setSelectedDeviceIds([]);
+    setSelectedLinkIds([]);
+
+    if (deletedDevSet.size > 0) {
+      setDeviceWindows((prev) => {
+        const next = { ...prev };
+        deletedDevSet.forEach((devId) => {
+          delete next[devId];
+        });
+        return next;
+      });
+    }
+
+    pushHistory(nextDevices, nextLinks);
+  }, [selectedDeviceIds, selectedLinkIds, devices, links, pushHistory]);
 
   // Clear workspace
   const handleClearAll = () => {
     executeDestructiveAction('Clear Entire Workspace', () => {
       setDevices([]);
       setLinks([]);
-      setSelectedDeviceId(null);
-      setSelectedLinkId(null);
+      setSelectedDeviceIds([]);
+      setSelectedLinkIds([]);
       setDeviceWindows({});
       setSimulationSteps([]);
       setActiveLabId(null);
@@ -684,7 +1070,7 @@ export default function App() {
     setActiveCableType(null);
   }, []);
 
-  // Desktop Keyboard Shortcuts (Ctrl+Z Undo, Ctrl+Y Redo, Delete, Escape)
+  // Desktop Keyboard Shortcuts (Ctrl+A, Ctrl+I, Ctrl+D, Ctrl+Z, Ctrl+Y, Arrows Nudge, Delete, Escape)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -692,10 +1078,33 @@ export default function App() {
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
         return;
       }
+
+      const isModalOpen =
+        showLabsModal ||
+        showPresetsModal ||
+        showSubnetModal ||
+        showPacketModal ||
+        showAiModal ||
+        showNocModal ||
+        showSocraticModal ||
+        showLegalModal ||
+        showTextToTopologyModal ||
+        showWhiteboardScanModal ||
+        showMascotModal ||
+        showChaosModal ||
+        showCommandsModal ||
+        showSpeedrunModal ||
+        showElonAutopilotModal ||
+        showInterplanetaryModal ||
+        showEvpnFabricModal ||
+        showNextGenSuiteModal ||
+        showNetDevOpsModal ||
+        showBgpFabricModal;
 
       const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
       const modKey = isMac ? e.metaKey : e.ctrlKey;
@@ -712,17 +1121,44 @@ export default function App() {
       ) {
         e.preventDefault();
         handleRedo();
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedDeviceId || selectedLinkId) {
+      } else if (!isModalOpen && modKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        handleSelectAll();
+      } else if (!isModalOpen && modKey && !e.shiftKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        handleInvertSelection();
+      } else if (!isModalOpen && modKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
+        if (selectedDeviceIds.length > 0) {
+          e.preventDefault();
+          handleDuplicateSelected();
+        }
+      } else if (
+        !isModalOpen &&
+        selectedDeviceIds.length > 0 &&
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      ) {
+        e.preventDefault();
+        const step = e.shiftKey ? 40 : 10;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const selSet = new Set(selectedDeviceIds);
+        const nextDevices = devices.map((d) =>
+          selSet.has(d.id) ? { ...d, x: d.x + dx, y: d.y + dy } : d
+        );
+        devicesRef.current = nextDevices;
+        setDevices(nextDevices);
+        pushHistory(nextDevices, links);
+      } else if (!isModalOpen && (e.key === 'Delete' || e.key === 'Backspace')) {
+        if (selectedDeviceIds.length > 0 || selectedLinkIds.length > 0) {
           e.preventDefault();
           handleDeleteSelected();
         }
       } else if (e.key === 'Escape') {
         if (cableSource || activeCableType) {
           handleCancelCabling();
-        } else if (selectedDeviceId || selectedLinkId) {
-          setSelectedDeviceId(null);
-          setSelectedLinkId(null);
+        } else if (selectedDeviceIds.length > 0 || selectedLinkIds.length > 0) {
+          setSelectedDeviceIds([]);
+          setSelectedLinkIds([]);
         }
       }
     };
@@ -732,12 +1168,38 @@ export default function App() {
   }, [
     handleUndo,
     handleRedo,
+    handleSelectAll,
+    handleInvertSelection,
+    handleDuplicateSelected,
     handleDeleteSelected,
     handleCancelCabling,
-    selectedDeviceId,
-    selectedLinkId,
+    pushHistory,
+    devices,
+    links,
+    selectedDeviceIds,
+    selectedLinkIds,
     cableSource,
     activeCableType,
+    showLabsModal,
+    showPresetsModal,
+    showSubnetModal,
+    showPacketModal,
+    showAiModal,
+    showNocModal,
+    showSocraticModal,
+    showLegalModal,
+    showTextToTopologyModal,
+    showWhiteboardScanModal,
+    showMascotModal,
+    showChaosModal,
+    showCommandsModal,
+    showSpeedrunModal,
+    showElonAutopilotModal,
+    showInterplanetaryModal,
+    showEvpnFabricModal,
+    showNextGenSuiteModal,
+    showNetDevOpsModal,
+    showBgpFabricModal,
   ]);
 
   // Toggle Link State (Simulate Link Failure / Restore)
@@ -786,13 +1248,20 @@ export default function App() {
   };
 
   // Run ICMP Ping Simulation (Offloaded to Web Worker)
-  const handleRunPingSim = async (srcDeviceId: string, dstIp: string) => {
-    const sim = await workerBridge.simulatePingAsync(srcDeviceId, dstIp, devices, links);
+  const handleRunPingSim = async (
+    srcDeviceId: string,
+    dstIp: string,
+    devicesOverride?: Device[],
+    linksOverride?: Link[]
+  ) => {
+    const activeDevs = devicesOverride || devicesRef.current;
+    const activeLnks = linksOverride || linksRef.current;
+    const sim = await workerBridge.simulatePingAsync(srcDeviceId, dstIp, activeDevs, activeLnks);
     if (sim.steps.length > 0) {
       setSimulationSteps(sim.steps);
       setCurrentStepIndex(0);
       setIsSimPlaying(true);
-      const srcName = devices.find((d) => d.id === srcDeviceId)?.name || 'Host';
+      const srcName = activeDevs.find((d) => d.id === srcDeviceId)?.name || 'Host';
       const historyItem = {
         id: `sim_ping_${Date.now()}`,
         label: `Ping: ${srcName} → ${dstIp}`,
@@ -804,13 +1273,19 @@ export default function App() {
   };
 
   // Run DHCP DORA Simulation (Offloaded to Web Worker)
-  const handleRunDhcpSim = async (clientDeviceId: string) => {
-    const sim = await workerBridge.simulateDhcpAsync(clientDeviceId, devices, links);
+  const handleRunDhcpSim = async (
+    clientDeviceId: string,
+    devicesOverride?: Device[],
+    linksOverride?: Link[]
+  ) => {
+    const activeDevs = devicesOverride || devicesRef.current;
+    const activeLnks = linksOverride || linksRef.current;
+    const sim = await workerBridge.simulateDhcpAsync(clientDeviceId, activeDevs, activeLnks);
     if (sim.steps.length > 0) {
       setSimulationSteps(sim.steps);
       setCurrentStepIndex(0);
       setIsSimPlaying(true);
-      const clientName = devices.find((d) => d.id === clientDeviceId)?.name || 'Client';
+      const clientName = activeDevs.find((d) => d.id === clientDeviceId)?.name || 'Client';
       const historyItem = {
         id: `sim_dhcp_${Date.now()}`,
         label: `DHCP: ${clientName} DORA`,
@@ -820,24 +1295,32 @@ export default function App() {
       setPacketHistory((prev) => [historyItem, ...prev.slice(0, 9)]);
 
       if (sim.allocatedConfig) {
-        const client = devices.find((d) => d.id === clientDeviceId);
-        if (client) {
-          const ifaces = { ...client.config.interfaces };
+        const allocated = sim.allocatedConfig;
+        const updatedList = activeDevs.map((d) => {
+          if (d.id !== clientDeviceId) return d;
+          const ifaces = { ...d.config.interfaces };
           const firstKey = Object.keys(ifaces)[0];
           if (firstKey) {
             ifaces[firstKey] = {
               ...ifaces[firstKey],
-              ip: sim.allocatedConfig.ip,
-              mask: sim.allocatedConfig.mask,
+              ip: allocated.ip,
+              mask: allocated.mask,
             };
           }
-          handleUpdateDeviceConfig(clientDeviceId, {
-            ...client.config,
-            interfaces: ifaces,
-            defaultGateway: sim.allocatedConfig.gateway,
-            dnsServer: sim.allocatedConfig.dns,
-          });
-        }
+          return {
+            ...d,
+            config: {
+              ...d.config,
+              isDhcpClient: true,
+              interfaces: ifaces,
+              defaultGateway: allocated.gateway,
+              dnsServer: allocated.dns,
+            },
+          };
+        });
+        devicesRef.current = updatedList;
+        setDevices(updatedList);
+        setHasUnsavedChanges(true);
       }
     }
   };
@@ -1004,8 +1487,8 @@ export default function App() {
           }
           pushHistory(parsed.devices, parsed.links);
           setSimulationSteps([]);
-          setSelectedDeviceId(null);
-          setSelectedLinkId(null);
+          setSelectedDeviceIds([]);
+          setSelectedLinkIds([]);
           setHasUnsavedChanges(false);
         });
       } catch (err) {
@@ -1081,6 +1564,16 @@ export default function App() {
         onImportLab={handleImportLab}
         simulationStepCount={simulationSteps.length}
         activeIncidentTitle={activeIncident?.title}
+        activeLabTitle={
+          activeLabId
+            ? LAB_SCENARIOS.find((l) => l.id === activeLabId)?.title || null
+            : null
+        }
+        activeLabScore={
+          activeLabId
+            ? LAB_SCENARIOS.find((l) => l.id === activeLabId)?.validate(devices, links).score ?? 0
+            : 0
+        }
         onOpenLegal={() => setShowLegalModal(true)}
         onOpenMascot={() => setShowMascotModal(true)}
         onOpenChaos={() => setShowChaosModal(true)}
@@ -1195,6 +1688,10 @@ export default function App() {
           onAddDevice={handleAddDevice}
           activeCableType={activeCableType}
           onSelectCableType={setActiveCableType}
+          canvasToolMode={canvasToolMode}
+          onChangeCanvasToolMode={setCanvasToolMode}
+          selectionCount={selectedDeviceIds.length + selectedLinkIds.length}
+          onSelectAll={handleSelectAll}
           onDeleteSelected={handleDeleteSelected}
           onClearAll={handleClearAll}
           isCollapsed={!isSidebarOpen}
@@ -1204,18 +1701,28 @@ export default function App() {
         <Canvas
           devices={devices}
           links={links}
-          selectedDeviceId={selectedDeviceId}
-          selectedLinkId={selectedLinkId}
+          selectedDeviceIds={selectedDeviceIds}
+          selectedLinkIds={selectedLinkIds}
+          canvasToolMode={canvasToolMode}
           activeCableType={activeCableType}
           cableSource={cableSource}
           stpState={stpState}
           currentSimStep={currentSimStep}
           livingNetworkState={livingNetState}
           activeBlastRadius={activeBlastRadius}
+          highlightedDeviceName={activeLabId ? highlightedDemoDeviceName : null}
+          onChangeCanvasToolMode={setCanvasToolMode}
           onDismissBlastRadius={() => setActiveBlastRadius(null)}
-          onSelectDevice={setSelectedDeviceId}
-          onSelectLink={setSelectedLinkId}
-          onMoveDevice={handleMoveDevice}
+          onSelectDevice={handleSelectDevice}
+          onSelectLink={handleSelectLink}
+          onSetSelection={handleSetSelection}
+          onSelectAll={handleSelectAll}
+          onInvertSelection={handleInvertSelection}
+          onSelectSimilarType={handleSelectSimilarType}
+          onMoveDevices={handleMoveDevices}
+          onCommitMoveDevices={handleCommitMoveDevices}
+          onDuplicateSelected={handleDuplicateSelected}
+          onAlignSelected={handleAlignSelected}
           onOpenDevice={handleOpenDevice}
           onStartCabling={handleStartCabling}
           onCompleteCabling={handleCompleteCabling}
@@ -1295,11 +1802,21 @@ export default function App() {
         <LabGuideModal
           devices={devices}
           links={links}
-          onLoadTopology={(newDevs, newLinks, labId) => {
+          onLoadTopology={(newDevs, newLinks, labId, autoPlayDemo) => {
             executeDestructiveAction('Load Guided Practice Lab', () => {
+              devicesRef.current = newDevs;
+              linksRef.current = newLinks;
               setDevices(newDevs);
               setLinks(newLinks);
-              if (labId) setActiveLabId(labId);
+              setSimulationSteps([]);
+              setCurrentStepIndex(0);
+              setIsSimPlaying(false);
+              if (labId) {
+                setActiveLabId(labId);
+                if (autoPlayDemo) {
+                  setAutoPlayDemoTrigger((n) => n + 1);
+                }
+              }
               pushHistory(newDevs, newLinks);
               setHasUnsavedChanges(false);
               setShowLabsModal(false);
@@ -1315,17 +1832,30 @@ export default function App() {
           activeLabId={activeLabId}
           devices={devices}
           links={links}
+          autoPlayTrigger={autoPlayDemoTrigger}
           onResetLab={() => {
             const lab = LAB_SCENARIOS.find((l) => l.id === activeLabId);
             if (lab) {
               const topo = lab.initialTopology();
+              devicesRef.current = topo.devices;
+              linksRef.current = topo.links;
               setDevices(topo.devices);
               setLinks(topo.links);
+              setSimulationSteps([]);
+              setCurrentStepIndex(0);
+              setIsSimPlaying(false);
               pushHistory(topo.devices, topo.links);
             }
           }}
           onOpenLabGuide={() => setShowLabsModal(true)}
-          onCloseLab={() => setActiveLabId(null)}
+          onCloseLab={() => {
+            setActiveLabId(null);
+            setHighlightedDemoDeviceName(null);
+          }}
+          onFocusDeviceWindow={handleFocusDeviceWindow}
+          onExecuteLabStep={handleExecuteLabStep}
+          onTriggerVerifyPing={handleTriggerVerifyPing}
+          onActiveTargetDeviceChange={setHighlightedDemoDeviceName}
         />
       )}
 

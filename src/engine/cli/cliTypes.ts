@@ -12,7 +12,11 @@ export type CliMode =
   | 'config-vlan'
   | 'config-line'
   | 'config-std-nacl'
-  | 'config-ext-nacl';
+  | 'config-ext-nacl'
+  | 'config-isakmp'
+  | 'config-transform'
+  | 'config-cryptomap'
+  | 'config-vpn-group';
 
 export interface CliSession {
   mode: CliMode;
@@ -24,6 +28,11 @@ export interface CliSession {
   currentDhcpPool?: string;
   currentVlan?: number;
   currentAcl?: string;
+  currentIsakmpPriority?: number;
+  currentTransformSet?: string;
+  currentCryptoMap?: string;
+  currentCryptoMapSeq?: number;
+  currentVpnGroup?: string;
   history: string[];
   historyIndex: number;
   debugFlags?: {

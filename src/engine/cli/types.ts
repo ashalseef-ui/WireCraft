@@ -14,7 +14,11 @@ export type CliMode =
   | 'config-vlan'
   | 'config-line'
   | 'config-std-nacl'
-  | 'config-ext-nacl';
+  | 'config-ext-nacl'
+  | 'config-isakmp'
+  | 'config-transform'
+  | 'config-cryptomap'
+  | 'config-vpn-group';
 
 export interface CliSession {
   mode: CliMode;

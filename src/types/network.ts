@@ -360,6 +360,34 @@ export interface IotConfig {
   topics?: string[];
 }
 
+export interface RemoteAccessVpnConfig {
+  enabled: boolean;
+  groupName: string;
+  poolName: string;
+  poolStartIp: string;
+  poolEndIp: string;
+  poolMask: string;
+  splitTunnelAcl?: string;
+  authProtocol?: 'ikev2' | 'ssl-anyconnect';
+  connectedClients?: {
+    username: string;
+    assignedIp: string;
+    publicIp: string;
+    connectedAt: string;
+  }[];
+}
+
+export interface VpnClientState {
+  connected: boolean;
+  serverIp: string;
+  groupName: string;
+  username: string;
+  tunnelIp?: string;
+  tunnelMask?: string;
+  splitRoutes?: string[];
+  connectedAt?: string;
+}
+
 export interface DeviceConfig {
   hostname: string;
   networkOs?: NetworkOsType;
@@ -372,6 +400,7 @@ export interface DeviceConfig {
   rip?: RipConfig;
   mpls?: MplsConfig;
   ipsec?: IpsecConfig;
+  remoteAccessVpn?: RemoteAccessVpnConfig;
   vxlan?: VxlanConfig;
   srv6?: Srv6Config;
   isis?: IsisConfig;
@@ -421,6 +450,7 @@ export interface DeviceConfig {
   defaultGateway?: string;
   dnsServer?: string;
   isDhcpClient?: boolean;
+  vpnClient?: VpnClientState;
   // Server-specific properties
   services?: {
     dhcp?: {
@@ -558,14 +588,50 @@ export interface DeviceWindowState {
   activeTab: 'cli' | 'config' | 'desktop' | 'services';
 }
 
+export type LearningTrack =
+  | 'Fundamentals'
+  | 'Routing Protocols'
+  | 'VPN & Tunneling'
+  | 'Security & Services';
+
+export interface LabStep {
+  id: string;
+  title: string;
+  conceptNote: string;
+  targetDevice: string;
+  targetActionType: 'cli' | 'desktop-vpn' | 'desktop-ip' | 'desktop-dhcp' | 'verify';
+  commands?: string[];
+  desktopIpConfig?: {
+    port?: string;
+    ip: string;
+    mask: string;
+    gateway?: string;
+    dns?: string;
+  };
+  vpnConnectConfig?: {
+    serverIp: string;
+    groupName: string;
+    username: string;
+    password: string;
+  };
+  verifyPing?: {
+    srcDevice: string;
+    dstIp: string;
+  };
+  hint: string;
+  check: (devices: Device[], links: Link[]) => boolean;
+}
+
 export interface LabScenario {
   id: string;
   title: string;
   category: string;
+  track?: LearningTrack;
   difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
   summary: string;
   objective: string;
   instructions: string[];
+  steps?: LabStep[];
   tips?: string[];
   solutionHints?: string[];
   solutionCommands?: Record<string, string[]>;

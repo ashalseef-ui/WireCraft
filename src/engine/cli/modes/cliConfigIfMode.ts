@@ -334,6 +334,20 @@ export function handleConfigIfCommand(
       return { output: '', newSession };
     }
 
+    // crypto map <name>
+    if (cmd === 'crypto' && tokens[1] === 'map') {
+      const mapName = tokens[2];
+      if (!mapName) return { output: '% Incomplete command. Syntax: crypto map <map-name>', newSession };
+      iface.ipsecCryptoMap = mapName;
+      onConfigChange(config);
+      return { output: '%CRYPTO-6-ISAKMP_ON_OFF: ISAKMP is ON', newSession };
+    }
+    if (cmd === 'no' && tokens[1] === 'crypto' && tokens[2] === 'map') {
+      delete iface.ipsecCryptoMap;
+      onConfigChange(config);
+      return { output: '%CRYPTO-6-ISAKMP_ON_OFF: ISAKMP is OFF', newSession };
+    }
+
     // standby <group> ip <virtualIp>
     if (cmd === 'standby') {
       const grp = parseInt(tokens[1], 10) || 1;
@@ -564,6 +578,22 @@ export function handleConfigIfCommand(
         onConfigChange(config);
         return { output: '', newSession };
       }
+    }
+
+    if ((cmd === 'interface' || cmd === 'int') && executeCommand) {
+      return executeCommand(
+        line,
+        device,
+        allDevices,
+        {
+          ...session,
+          mode: 'config',
+          currentInterface: undefined,
+          currentInterfaceRange: undefined,
+        },
+        onConfigChange,
+        allLinks
+      );
     }
 
     if (cmd === 'do' && executeCommand) {

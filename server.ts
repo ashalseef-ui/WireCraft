@@ -522,6 +522,10 @@ Guidelines:
 - Ensure routers have valid default ports (Gi0/0, Gi0/1, Gi0/2).
 - Ensure switches have valid default ports (Fa0/1 to Fa0/24, Gi0/1, Gi0/2).
 - Ensure PCs and servers connect with 'straight' cables to switches, and switches to switches with 'crossover' or 'straight'.
+- If the user specifies specific floors or switches (e.g. floor1 to floor9 or 9 switches), generate EXACTLY those switches (e.g. "Floor1-SW", "Floor2-SW", ... "Floor9-SW") and interconnect them with trunk links.
+- If the prompt is a switch interconnect schedule table (containing columns like Switch Name, Port, Description, Mode), parse all listed source and target switches (e.g. Core-1, Core-2, Basement-AS1..10, FLR1..18, GRD-AS1..8), build physical trunk links for each row, and do not inject any unrequested PCs or routers.
+- DO NOT add routers, PCs, or extra unrequested devices unless the user explicitly requested them in the prompt.
+- Ignore port-count specifications (such as '48 port' or '24 port') when counting how many switch devices to build.
 - Return ONLY clean JSON.
 `;
 

@@ -15,6 +15,18 @@ import {
   Zap,
   ZapOff,
   Trash2,
+  BoxSelect,
+  Hand,
+  CheckSquare,
+  Copy,
+  Maximize2,
+  Rows3,
+  Columns3,
+  AlignHorizontalDistributeCenter,
+  Grid,
+  FlipHorizontal2,
+  X,
+  Check,
 } from 'lucide-react';
 
 import { DeviceFrontPanel } from './DeviceFrontPanel';
@@ -22,20 +34,37 @@ import { CanvasLinksOverlay } from './canvas/CanvasLinksOverlay';
 import { BlastRadiusOverlay } from './canvas/BlastRadiusOverlay';
 import { BlastRadiusHud } from './canvas/BlastRadiusHud';
 import { BlastRadiusImpact } from '../engine/cliEngine';
+import {
+  AlignMode,
+  CanvasToolMode,
+  MarqueeRect,
+  computeFitTransform,
+  findItemsInMarquee,
+  normalizeMarqueeRect,
+} from '../utils/canvasSelection';
 
 interface CanvasProps {
   devices: Device[];
   links: Link[];
-  selectedDeviceId: string | null;
-  selectedLinkId: string | null;
+  selectedDeviceIds: string[];
+  selectedLinkIds: string[];
+  canvasToolMode: CanvasToolMode;
   activeCableType: CableType | null;
   cableSource: { deviceId: string; port: string } | null;
   stpState: StpTopologyState;
   currentSimStep: SimulationStep | null;
   livingNetworkState?: LivingNetworkState;
-  onSelectDevice: (id: string | null) => void;
-  onSelectLink: (id: string | null) => void;
-  onMoveDevice: (id: string, x: number, y: number) => void;
+  onChangeCanvasToolMode: (mode: CanvasToolMode) => void;
+  onSelectDevice: (id: string | null, additive?: boolean) => void;
+  onSelectLink: (id: string | null, additive?: boolean) => void;
+  onSetSelection: (deviceIds: string[], linkIds: string[]) => void;
+  onSelectAll: () => void;
+  onInvertSelection: () => void;
+  onSelectSimilarType: () => void;
+  onMoveDevices: (updates: { id: string; x: number; y: number }[]) => void;
+  onCommitMoveDevices: () => void;
+  onDuplicateSelected: () => void;
+  onAlignSelected: (mode: AlignMode) => void;
   onOpenDevice: (id: string) => void;
   onStartCabling: (deviceId: string, port: string) => void;
   onCompleteCabling: (targetDeviceId: string, targetPort: string) => void;
@@ -44,21 +73,31 @@ interface CanvasProps {
   onToggleLinkState?: (linkId: string) => void;
   activeBlastRadius?: BlastRadiusImpact | null;
   onDismissBlastRadius?: () => void;
+  highlightedDeviceName?: string | null;
 }
 
 export const Canvas: React.FC<CanvasProps> = ({
   devices,
   links,
-  selectedDeviceId,
-  selectedLinkId,
+  selectedDeviceIds,
+  selectedLinkIds,
+  canvasToolMode,
   activeCableType,
   cableSource,
   stpState,
   currentSimStep,
   livingNetworkState,
+  onChangeCanvasToolMode,
   onSelectDevice,
   onSelectLink,
-  onMoveDevice,
+  onSetSelection,
+  onSelectAll,
+  onInvertSelection,
+  onSelectSimilarType,
+  onMoveDevices,
+  onCommitMoveDevices,
+  onDuplicateSelected,
+  onAlignSelected,
   onOpenDevice,
   onStartCabling,
   onCompleteCabling,
@@ -67,17 +106,15 @@ export const Canvas: React.FC<CanvasProps> = ({
   onToggleLinkState,
   activeBlastRadius,
   onDismissBlastRadius,
+  highlightedDeviceName,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
-  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
+  const [spaceHeld, setSpaceHeld] = useState(false);
   const [showHealthLegend, setShowHealthLegend] = useState(false);
-
-  // Dragging device state
-  const [draggingDevId, setDraggingDevId] = useState<string | null>(null);
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [marqueeRect, setMarqueeRect] = useState<MarqueeRect | null>(null);
 
   // Mouse world coordinates for cabling rubber-band
   const [mouseWorldPos, setMouseWorldPos] = useState({ x: 0, y: 0 });
@@ -86,32 +123,136 @@ export const Canvas: React.FC<CanvasProps> = ({
   const [portPickerDevice, setPortPickerDevice] = useState<Device | null>(null);
   const [portPickerPos, setPortPickerPos] = useState({ x: 0, y: 0 });
 
-  // Keyboard delete listener
+  // Mutable drag/marquee/pan refs to keep window listeners glitch-free during fast drags
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const panRef = useRef(pan);
+  panRef.current = pan;
+
+  const panInteractionRef = useRef<{
+    active: boolean;
+    startClientX: number;
+    startClientY: number;
+    startPanX: number;
+    startPanY: number;
+  }>({ active: false, startClientX: 0, startClientY: 0, startPanX: 0, startPanY: 0 });
+
+  const dragDevicesRef = useRef<{
+    anchorId: string;
+    originWorld: { x: number; y: number };
+    startPositions: Record<string, { x: number; y: number }>;
+    hasMoved: boolean;
+    collapseToId: string | null;
+  } | null>(null);
+
+  const marqueeInteractionRef = useRef<{
+    startWorld: { x: number; y: number };
+    additive: boolean;
+    baseDeviceIds: string[];
+    baseLinkIds: string[];
+    didDrag: boolean;
+  } | null>(null);
+
+  const latestRef = useRef({
+    devices,
+    links,
+    onSetSelection,
+    onMoveDevices,
+    onCommitMoveDevices,
+  });
+  latestRef.current = {
+    devices,
+    links,
+    onSetSelection,
+    onMoveDevices,
+    onCommitMoveDevices,
+  };
+
+  // Fit selection or all devices to viewport
+  const handleFitView = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    const targetDevs =
+      selectedDeviceIds.length > 0
+        ? devices.filter((d) => selectedDeviceIds.includes(d.id))
+        : devices;
+    if (targetDevs.length === 0) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const fitted = computeFitTransform(targetDevs, container.clientWidth, container.clientHeight);
+    if (fitted) {
+      setZoom(fitted.zoom);
+      setPan(fitted.pan);
+    }
+  };
+
+  const handleFitViewRef = useRef(handleFitView);
+  handleFitViewRef.current = handleFitView;
+
+  // Keyboard listeners for canvas tool switching (V/H), Space-to-Pan, Fit (Shift+1), Escape
   useEffect(() => {
+    const isTypingTarget = (el: EventTarget | null) => {
+      const target = el as HTMLElement | null;
+      return Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedDeviceId || selectedLinkId)) {
-        // Only if not inside an input/textarea
-        if (
-          document.activeElement?.tagName !== 'INPUT' &&
-          document.activeElement?.tagName !== 'TEXTAREA'
-        ) {
-          onDeleteSelected();
+      if (isTypingTarget(e.target)) return;
+
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        setSpaceHeld(true);
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key.toLowerCase() === 'v') {
+          onChangeCanvasToolMode('select');
+          return;
+        }
+        if (e.key.toLowerCase() === 'h') {
+          onChangeCanvasToolMode('pan');
+          return;
         }
       }
+
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && e.key === '!') {
+        e.preventDefault();
+        handleFitViewRef.current();
+        return;
+      }
+
       if (e.key === 'Escape') {
         onCancelCabling();
         setPortPickerDevice(null);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedDeviceId, selectedLinkId, onDeleteSelected, onCancelCabling]);
 
-  // Keep refs to zoom and pan for native non-passive wheel listener
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
-  const panRef = useRef(pan);
-  panRef.current = pan;
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setSpaceHeld(false);
+      }
+    };
+
+    const handleBlur = () => setSpaceHeld(false);
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [onCancelCabling, onChangeCanvasToolMode]);
 
   // Native wheel listener with passive: false to reliably capture mouse scroll wheel for zooming
   useEffect(() => {
@@ -122,12 +263,10 @@ export const Canvas: React.FC<CanvasProps> = ({
       e.preventDefault();
 
       if (e.shiftKey) {
-        // Shift + Wheel = Horizontal pan
         setPan((p) => ({ x: p.x - e.deltaY, y: p.y }));
         return;
       }
 
-      // Mouse scroll wheel directly controls Zoom In & Zoom Out centered on mouse position
       const rect = container.getBoundingClientRect();
       const cursorX = e.clientX - rect.left;
       const cursorY = e.clientY - rect.top;
@@ -154,115 +293,188 @@ export const Canvas: React.FC<CanvasProps> = ({
     return () => container.removeEventListener('wheel', onWheelNative);
   }, []);
 
-  // Handle Wheel Pan & Zoom (React fallback)
-  const handleWheel = (e: React.WheelEvent) => {
-    if (!containerRef.current) return;
-
-    if (e.shiftKey) {
-      setPan((p) => ({ x: p.x - e.deltaY, y: p.y }));
-      return;
-    }
-
-    const rect = containerRef.current.getBoundingClientRect();
-    const cursorX = e.clientX - rect.left;
-    const cursorY = e.clientY - rect.top;
-
-    const zoomFactor = e.deltaY < 0 ? 1.15 : 0.87;
-    const nextZoom = Math.min(3.0, Math.max(0.2, +(zoom * zoomFactor).toFixed(3)));
-
-    if (nextZoom === zoom) return;
-
-    const worldX = (cursorX - pan.x) / zoom;
-    const worldY = (cursorY - pan.y) / zoom;
-
-    setZoom(nextZoom);
-    setPan({
-      x: cursorX - worldX * nextZoom,
-      y: cursorY - worldY * nextZoom,
-    });
-  };
-
-  // Convert client mouse pos to canvas world coordinates
+  // Convert client mouse pos to canvas world coordinates using refs
   const clientToWorld = (clientX: number, clientY: number) => {
     if (!containerRef.current) return { x: 0, y: 0 };
     const rect = containerRef.current.getBoundingClientRect();
-    const x = (clientX - rect.left - pan.x) / zoom;
-    const y = (clientY - rect.top - pan.y) / zoom;
+    const x = (clientX - rect.left - panRef.current.x) / zoomRef.current;
+    const y = (clientY - rect.top - panRef.current.y) / zoomRef.current;
     return { x, y };
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 1 || (e.button === 0 && e.altKey)) {
-      // Middle click or Alt+click to pan
-      setIsPanning(true);
-      setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
-      return;
-    }
+  // Global window pointer move/up handler so pan, marquee, and group drag never get stuck
+  useEffect(() => {
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      const worldPos = clientToWorld(e.clientX, e.clientY);
+      setMouseWorldPos(worldPos);
 
-    if (e.target === containerRef.current || (e.target as HTMLElement).tagName === 'svg') {
-      onSelectDevice(null);
-      onSelectLink(null);
-      setPortPickerDevice(null);
-      if (e.button === 0 && !activeCableType) {
-        setIsPanning(true);
-        setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+      if (panInteractionRef.current.active) {
+        setPan({
+          x: panInteractionRef.current.startPanX + (e.clientX - panInteractionRef.current.startClientX),
+          y: panInteractionRef.current.startPanY + (e.clientY - panInteractionRef.current.startClientY),
+        });
+        return;
       }
-    }
-  };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    const worldPos = clientToWorld(e.clientX, e.clientY);
-    setMouseWorldPos(worldPos);
+      if (marqueeInteractionRef.current) {
+        const m = marqueeInteractionRef.current;
+        const norm = normalizeMarqueeRect(m.startWorld, worldPos);
+        const spanW = norm.x2 - norm.x1;
+        const spanH = norm.y2 - norm.y1;
 
-    if (isPanning) {
-      setPan({
-        x: e.clientX - panStart.x,
-        y: e.clientY - panStart.y,
-      });
+        if (spanW > 4 || spanH > 4) {
+          m.didDrag = true;
+          setMarqueeRect(norm);
+          const { deviceIds, linkIds } = findItemsInMarquee(
+            latestRef.current.devices,
+            latestRef.current.links,
+            norm
+          );
+          if (m.additive) {
+            const mergedDevs = Array.from(new Set([...m.baseDeviceIds, ...deviceIds]));
+            const mergedLinks = Array.from(new Set([...m.baseLinkIds, ...linkIds]));
+            latestRef.current.onSetSelection(mergedDevs, mergedLinks);
+          } else {
+            latestRef.current.onSetSelection(deviceIds, linkIds);
+          }
+        }
+        return;
+      }
+
+      if (dragDevicesRef.current) {
+        const drag = dragDevicesRef.current;
+        const anchorStart = drag.startPositions[drag.anchorId];
+        if (!anchorStart) return;
+
+        const rawDeltaX = worldPos.x - drag.originWorld.x;
+        const rawDeltaY = worldPos.y - drag.originWorld.y;
+        const snappedAnchorX = Math.round((anchorStart.x + rawDeltaX) / 10) * 10;
+        const snappedAnchorY = Math.round((anchorStart.y + rawDeltaY) / 10) * 10;
+        const dx = snappedAnchorX - anchorStart.x;
+        const dy = snappedAnchorY - anchorStart.y;
+
+        if (dx !== 0 || dy !== 0) {
+          drag.hasMoved = true;
+          const updates = Object.entries(drag.startPositions).map(([id, pos]) => ({
+            id,
+            x: pos.x + dx,
+            y: pos.y + dy,
+          }));
+          latestRef.current.onMoveDevices(updates);
+        }
+      }
+    };
+
+    const handleWindowMouseUp = () => {
+      if (panInteractionRef.current.active) {
+        panInteractionRef.current.active = false;
+        setIsPanning(false);
+      }
+
+      if (marqueeInteractionRef.current) {
+        const m = marqueeInteractionRef.current;
+        if (!m.didDrag && !m.additive) {
+          latestRef.current.onSetSelection([], []);
+        }
+        marqueeInteractionRef.current = null;
+        setMarqueeRect(null);
+      }
+
+      if (dragDevicesRef.current) {
+        const drag = dragDevicesRef.current;
+        dragDevicesRef.current = null;
+        if (drag.hasMoved) {
+          latestRef.current.onCommitMoveDevices();
+        } else if (drag.collapseToId) {
+          latestRef.current.onSetSelection([drag.collapseToId], []);
+        }
+      }
+    };
+
+    window.addEventListener('mousemove', handleWindowMouseMove);
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove);
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+    };
+  }, []);
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    const targetEl = e.target as HTMLElement;
+    if (targetEl.closest('[data-canvas-hud], [data-canvas-device], [data-canvas-link]')) {
       return;
     }
 
-    if (draggingDevId) {
-      // Snap to 10px grid
-      const rawX = worldPos.x - dragOffset.x;
-      const rawY = worldPos.y - dragOffset.y;
-      const snappedX = Math.round(rawX / 10) * 10;
-      const snappedY = Math.round(rawY / 10) * 10;
-      onMoveDevice(draggingDevId, snappedX, snappedY);
+    setPortPickerDevice(null);
+
+    if (e.button === 1 || (e.button === 0 && (e.altKey || spaceHeld || (canvasToolMode === 'pan' && !activeCableType)))) {
+      e.preventDefault();
+      panInteractionRef.current = {
+        active: true,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startPanX: pan.x,
+        startPanY: pan.y,
+      };
+      setIsPanning(true);
+      return;
+    }
+
+    if (e.button === 0 && !activeCableType) {
+      const startWorld = clientToWorld(e.clientX, e.clientY);
+      const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+      marqueeInteractionRef.current = {
+        startWorld,
+        additive,
+        baseDeviceIds: additive ? [...selectedDeviceIds] : [],
+        baseLinkIds: additive ? [...selectedLinkIds] : [],
+        didDrag: false,
+      };
     }
   };
 
-  const handleMouseUp = () => {
-    setIsPanning(false);
-    setDraggingDevId(null);
-  };
-
-  // Start dragging or cabling on a device card
+  // Start dragging, multi-selecting, or cabling on a device card
   const handleDeviceMouseDown = (e: React.MouseEvent, dev: Device) => {
     e.stopPropagation();
 
     if (activeCableType) {
-      // Cabling mode: open port selector
-      if (!cableSource) {
-        setPortPickerDevice(dev);
-        setPortPickerPos({ x: dev.x + 85, y: dev.y });
-      } else if (cableSource.deviceId !== dev.id) {
+      if (!cableSource || cableSource.deviceId !== dev.id) {
         setPortPickerDevice(dev);
         setPortPickerPos({ x: dev.x + 85, y: dev.y });
       }
       return;
     }
 
-    if (e.button === 0) {
-      onSelectDevice(dev.id);
-      onSelectLink(null);
-      setDraggingDevId(dev.id);
-      const worldPos = clientToWorld(e.clientX, e.clientY);
-      setDragOffset({
-        x: worldPos.x - dev.x,
-        y: worldPos.y - dev.y,
-      });
+    if (e.button !== 0) return;
+
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (additive) {
+      onSelectDevice(dev.id, true);
+      return;
     }
+
+    const worldPos = clientToWorld(e.clientX, e.clientY);
+    const alreadySelected = selectedDeviceIds.includes(dev.id);
+    const activeGroupIds = alreadySelected ? selectedDeviceIds : [dev.id];
+
+    if (!alreadySelected) {
+      onSetSelection([dev.id], []);
+    }
+
+    const startPositions: Record<string, { x: number; y: number }> = {};
+    for (const d of devices) {
+      if (activeGroupIds.includes(d.id)) {
+        startPositions[d.id] = { x: d.x, y: d.y };
+      }
+    }
+
+    dragDevicesRef.current = {
+      anchorId: dev.id,
+      originWorld: worldPos,
+      startPositions,
+      hasMoved: false,
+      collapseToId: alreadySelected && selectedDeviceIds.length > 1 ? dev.id : null,
+    };
   };
 
   // Port selector click handler
@@ -298,8 +510,11 @@ export const Canvas: React.FC<CanvasProps> = ({
     return ports;
   };
 
-  // Memoized selected link info for HUD and inspector
-  const selectedLink = links.find((l) => l.id === selectedLinkId);
+  // Memoized selected link info for HUD (only shown when exactly 1 link is focused)
+  const selectedLink =
+    selectedLinkIds.length === 1 && selectedDeviceIds.length === 0
+      ? links.find((l) => l.id === selectedLinkIds[0])
+      : undefined;
   const selectedLinkInfo = useMemo(() => {
     if (!selectedLink) return null;
     const devA = devices.find((d) => d.id === selectedLink.fromDevice);
@@ -399,12 +614,15 @@ export const Canvas: React.FC<CanvasProps> = ({
     <div
       ref={containerRef}
       className={`relative flex-1 w-full h-full overflow-hidden bg-slate-950 ${
-        isPanning ? 'cursor-grabbing' : activeCableType ? 'cursor-crosshair' : 'cursor-grab'
+        isPanning
+          ? 'cursor-grabbing'
+          : activeCableType
+          ? 'cursor-crosshair'
+          : canvasToolMode === 'pan' || spaceHeld
+          ? 'cursor-grab'
+          : 'cursor-default'
       }`}
       onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onWheel={handleWheel}
     >
       {/* Background Dots Grid */}
       <div
@@ -416,7 +634,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         }}
       />
 
-      {/* SVG Canvas for Links, Port LEDs, Badges, and Packet Animations */}
+      {/* SVG Canvas for Links, Port LEDs, Badges, Marquee Box, and Packet Animations */}
       <svg
         className="absolute inset-0 w-full h-full pointer-events-none"
         style={{
@@ -435,7 +653,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         <CanvasLinksOverlay
           devices={devices}
           links={links}
-          selectedLinkId={selectedLinkId}
+          selectedLinkIds={selectedLinkIds}
           stpState={stpState}
           currentSimStep={currentSimStep}
           rubberBand={rubberBand}
@@ -452,6 +670,22 @@ export const Canvas: React.FC<CanvasProps> = ({
             links={links}
           />
         )}
+
+        {/* Drag Marquee Selection Rectangle */}
+        {marqueeRect && (
+          <rect
+            x={marqueeRect.x1}
+            y={marqueeRect.y1}
+            width={Math.max(1, marqueeRect.x2 - marqueeRect.x1)}
+            height={Math.max(1, marqueeRect.y2 - marqueeRect.y1)}
+            fill="rgba(56, 189, 248, 0.12)"
+            stroke="#38bdf8"
+            strokeWidth={1.5 / zoom}
+            strokeDasharray={`${5 / zoom},${3 / zoom}`}
+            rx={3 / zoom}
+            className="pointer-events-none"
+          />
+        )}
       </svg>
 
       {/* HTML Layer for Device Cards */}
@@ -463,8 +697,12 @@ export const Canvas: React.FC<CanvasProps> = ({
         }}
       >
         {devices.map((dev) => {
-          const isSelected = dev.id === selectedDeviceId;
+          const isSelected = selectedDeviceIds.includes(dev.id);
           const isRootBridge = stpState.rootBridgeId === dev.id;
+          const isDemoTarget =
+            !!highlightedDeviceName &&
+            (dev.name.toLowerCase() === highlightedDeviceName.toLowerCase() ||
+              dev.config.hostname.toLowerCase() === highlightedDeviceName.toLowerCase());
 
           // Find primary IP if assigned
           const primaryIp =
@@ -495,8 +733,9 @@ export const Canvas: React.FC<CanvasProps> = ({
           return (
             <div
               key={dev.id}
+              data-canvas-device="true"
               className={`absolute pointer-events-auto select-none transition-shadow ${
-                isSelected ? 'z-30' : 'z-10'
+                isSelected || isDemoTarget ? 'z-30' : 'z-10'
               }`}
               style={{
                 left: `${dev.x}px`,
@@ -510,14 +749,29 @@ export const Canvas: React.FC<CanvasProps> = ({
                 onOpenDevice(dev.id);
               }}
             >
+              {isDemoTarget && (
+                <div className="absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap px-1.5 py-0.5 rounded bg-indigo-600 border border-indigo-400 text-[9px] font-mono font-bold text-white shadow-lg pointer-events-none">
+                  Active Target
+                </div>
+              )}
               {/* Realistic Hardware Card */}
               <div
                 className={`relative w-full h-full rounded-xl bg-slate-900/90 backdrop-blur-md border p-1.5 flex flex-col items-center justify-between cursor-move shadow-lg transition-all ${
-                  isSelected
+                  isDemoTarget
+                    ? 'border-indigo-400 ring-2 ring-indigo-400/50 shadow-indigo-500/25'
+                    : isSelected
                     ? 'border-sky-400 ring-2 ring-sky-400/40 shadow-sky-500/20'
                     : 'border-slate-800 hover:border-slate-600 shadow-black/40'
                 }`}
               >
+                {isSelected && selectedDeviceIds.length > 1 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-sky-500 border border-slate-950 flex items-center justify-center shadow"
+                  >
+                    <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
+                  </span>
+                )}
                 {/* Top Badge: Type & Root Bridge & Real-Time Link Health Indicator */}
                 <div className="w-full flex items-center justify-between">
                   <span className="text-[9px] font-mono font-medium text-slate-400 uppercase tracking-tighter truncate max-w-[44px]">
@@ -768,7 +1022,67 @@ export const Canvas: React.FC<CanvasProps> = ({
         </div>
       )}
 
-      {/* Empty Canvas Guidance Watermark */}
+      {/* Top-Left Canvas Tool & Selection Mode Dock */}
+      <div
+        data-canvas-hud="true"
+        onMouseDown={(e) => e.stopPropagation()}
+        className="absolute top-2.5 left-2.5 z-30 bg-slate-950/90 border border-white/10 backdrop-blur-xl rounded-lg p-1 shadow-xl flex items-center gap-1 select-none"
+      >
+        <div className="flex items-center bg-slate-900/80 rounded-md p-0.5">
+          <button
+            type="button"
+            onClick={() => onChangeCanvasToolMode('select')}
+            title="Drag-Select Box Tool (V) — Hold Space or Middle-Click to Pan"
+            className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              canvasToolMode === 'select' && !spaceHeld
+                ? 'bg-sky-500 text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <BoxSelect className="w-3.5 h-3.5" />
+            <span>Select</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeCanvasToolMode('pan')}
+            title="Pan / Hand Tool (H)"
+            className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              canvasToolMode === 'pan' || spaceHeld
+                ? 'bg-sky-500 text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Hand className="w-3.5 h-3.5" />
+            <span>Pan</span>
+          </button>
+        </div>
+
+        {devices.length > 0 && (
+          <>
+            <div className="w-[1px] h-4 bg-white/10 mx-0.5" />
+            <button
+              type="button"
+              onClick={onSelectAll}
+              title="Select All Devices & Links (Ctrl+A)"
+              className="px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:text-white hover:bg-white/5 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <CheckSquare className="w-3.5 h-3.5 text-sky-400" />
+              <span>Select All</span>
+            </button>
+            <button
+              type="button"
+              onClick={onInvertSelection}
+              title="Invert Selection (Ctrl+I)"
+              className="px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:text-white hover:bg-white/5 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FlipHorizontal2 className="w-3.5 h-3.5 text-slate-400" />
+              <span>Invert</span>
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Empty Canvas Guidance */}
       {devices.length === 0 && (
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none text-center px-4">
           <div className="w-14 h-14 rounded-xl bg-white/[0.03] border border-white/5 flex items-center justify-center mb-3 shadow-xl backdrop-blur-sm">
@@ -780,17 +1094,25 @@ export const Canvas: React.FC<CanvasProps> = ({
           <p className="text-xs text-slate-400 max-w-sm mb-3.5">
             Select devices in the left sidebar to add hardware, or click <span className="text-sky-400 font-medium">Presets</span> in the top bar to load a topology.
           </p>
-          <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500">
-            <span className="px-2 py-0.5 rounded bg-white/[0.03] border border-white/5">Mouse Wheel: Zoom</span>
-            <span>·</span>
-            <span className="px-2 py-0.5 rounded bg-white/[0.03] border border-white/5">Drag Canvas: Pan</span>
+          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-mono text-slate-400">
+            <span>Drag Canvas: Box Select</span>
+            <span aria-hidden="true">·</span>
+            <span>Space + Drag: Pan</span>
+            <span aria-hidden="true">·</span>
+            <span>Ctrl+A: Select All</span>
+            <span aria-hidden="true">·</span>
+            <span>Scroll: Zoom</span>
           </div>
         </div>
       )}
 
       {/* Real-Time Link & Connection Health Indicator HUD */}
       {links.length > 0 && (
-        <div className="absolute bottom-2.5 left-2.5 z-30 select-none">
+        <div
+          data-canvas-hud="true"
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute bottom-2.5 left-2.5 z-30 select-none"
+        >
           <div className="bg-slate-950/90 border border-white/10 backdrop-blur-xl rounded-lg px-2.5 py-1.5 shadow-xl space-y-1 text-xs max-w-xs">
             <div
               className="flex items-center justify-between gap-3 cursor-pointer"
@@ -804,21 +1126,21 @@ export const Canvas: React.FC<CanvasProps> = ({
               </div>
               <div className="flex items-center gap-1.5 text-[10px] font-mono">
                 <span
-                  className="flex items-center gap-1 text-emerald-400 px-1 py-0.2 rounded bg-emerald-950/40 border border-emerald-900/40"
+                  className="flex items-center gap-1 text-emerald-400 px-1 py-0.2 rounded bg-emerald-950/40 border border-emerald-900/40 tabular-nums"
                   title="Operational Links (Up & Forwarding)"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   {linkHealthCounts.up}
                 </span>
                 <span
-                  className="flex items-center gap-1 text-amber-400 px-1 py-0.2 rounded bg-amber-950/40 border border-amber-900/40"
+                  className="flex items-center gap-1 text-amber-400 px-1 py-0.2 rounded bg-amber-950/40 border border-amber-900/40 tabular-nums"
                   title="Blocked / Warning Links"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                   {linkHealthCounts.warn}
                 </span>
                 <span
-                  className="flex items-center gap-1 text-rose-400 px-1 py-0.2 rounded bg-rose-950/40 border border-rose-900/40"
+                  className="flex items-center gap-1 text-rose-400 px-1 py-0.2 rounded bg-rose-950/40 border border-rose-900/40 tabular-nums"
                   title="Down / Failed Links"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
@@ -857,6 +1179,121 @@ export const Canvas: React.FC<CanvasProps> = ({
         </div>
       )}
 
+      {/* Bottom-Center Contextual Selection Bulk Action Dock */}
+      {(selectedDeviceIds.length > 0 || selectedLinkIds.length > 0) && (
+        <div
+          data-canvas-hud="true"
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 bg-slate-950/95 border border-sky-500/30 backdrop-blur-xl rounded-lg px-2.5 py-1 shadow-2xl flex items-center gap-1.5 select-none max-w-[calc(100vw-380px)] overflow-x-auto"
+        >
+          <span className="text-[11px] font-mono font-medium text-sky-300 tabular-nums whitespace-nowrap shrink-0 pr-1.5 border-r border-white/10">
+            {selectedDeviceIds.length > 0 && (
+              <span>
+                {selectedDeviceIds.length} {selectedDeviceIds.length === 1 ? 'device' : 'devices'}
+              </span>
+            )}
+            {selectedDeviceIds.length > 0 && selectedLinkIds.length > 0 && (
+              <span className="text-slate-500 mx-1" aria-hidden="true">·</span>
+            )}
+            {selectedLinkIds.length > 0 && (
+              <span>
+                {selectedLinkIds.length} {selectedLinkIds.length === 1 ? 'link' : 'links'}
+              </span>
+            )}
+          </span>
+
+          {selectedDeviceIds.length >= 1 && (
+            <button
+              type="button"
+              onClick={onSelectSimilarType}
+              title="Select all devices matching selected hardware type"
+              className="px-2 py-1 rounded text-[11px] font-medium text-slate-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Same Type
+            </button>
+          )}
+
+          {selectedDeviceIds.length >= 2 && (
+            <>
+              <div className="w-[1px] h-3.5 bg-white/10 shrink-0" />
+              <button
+                type="button"
+                onClick={() => onAlignSelected('row')}
+                title="Align Selected in Horizontal Row"
+                className="px-2 py-1 rounded text-[11px] font-medium text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Rows3 className="w-3.5 h-3.5 text-sky-400" />
+                <span>Row</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onAlignSelected('col')}
+                title="Align Selected in Vertical Column"
+                className="px-2 py-1 rounded text-[11px] font-medium text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Columns3 className="w-3.5 h-3.5 text-sky-400" />
+                <span>Col</span>
+              </button>
+              {selectedDeviceIds.length >= 3 && (
+                <button
+                  type="button"
+                  onClick={() => onAlignSelected('distribute')}
+                  title="Distribute Spacing Evenly"
+                  className="px-2 py-1 rounded text-[11px] font-medium text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <AlignHorizontalDistributeCenter className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Distribute</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onAlignSelected('snap-grid')}
+                title="Snap Selected Devices to 20px Grid"
+                className="px-2 py-1 rounded text-[11px] font-medium text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Grid className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Snap</span>
+              </button>
+            </>
+          )}
+
+          {selectedDeviceIds.length >= 1 && (
+            <>
+              <div className="w-[1px] h-3.5 bg-white/10 shrink-0" />
+              <button
+                type="button"
+                onClick={onDuplicateSelected}
+                title="Duplicate Selected Devices & Links (Ctrl+D)"
+                className="px-2 py-1 rounded text-[11px] font-medium text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Duplicate</span>
+              </button>
+            </>
+          )}
+
+          <div className="w-[1px] h-3.5 bg-white/10 shrink-0" />
+          <button
+            type="button"
+            onClick={onDeleteSelected}
+            title="Delete Selected (Del)"
+            className="px-2 py-1 rounded text-[11px] font-medium text-rose-400 hover:text-rose-200 hover:bg-rose-500/20 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Delete</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSetSelection([], [])}
+            title="Clear Selection (Esc)"
+            className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            aria-label="Clear selection"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Real-Time Blast Radius Tactical Glass HUD */}
       {activeBlastRadius && activeBlastRadius.severity !== 'safe' && (
         <BlastRadiusHud
@@ -868,7 +1305,11 @@ export const Canvas: React.FC<CanvasProps> = ({
       )}
 
       {/* Zoom / Viewport HUD Controls - Sleek Horizontal Glass Bar */}
-      <div className="absolute bottom-2.5 right-2.5 z-30 bg-slate-950/90 border border-white/10 backdrop-blur-xl rounded-lg px-1.5 py-1 shadow-xl flex items-center gap-1 text-slate-300">
+      <div
+        data-canvas-hud="true"
+        onMouseDown={(e) => e.stopPropagation()}
+        className="absolute bottom-2.5 right-2.5 z-30 bg-slate-950/90 border border-white/10 backdrop-blur-xl rounded-lg px-1.5 py-1 shadow-xl flex items-center gap-1 text-slate-300"
+      >
         <button
           title="Zoom Out (Scroll Down)"
           onClick={() => setZoom((z) => Math.max(0.2, +(z - 0.15).toFixed(2)))}
@@ -878,7 +1319,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         </button>
         <span
           title="Current Zoom"
-          className="text-[11px] font-mono px-1 select-none text-slate-400"
+          className="text-[11px] font-mono px-1 select-none text-slate-400 tabular-nums"
         >
           {Math.round(zoom * 100)}%
         </span>
@@ -896,9 +1337,16 @@ export const Canvas: React.FC<CanvasProps> = ({
             setZoom(1);
             setPan({ x: 0, y: 0 });
           }}
-          className="px-1.5 py-0.5 hover:bg-white/5 hover:text-white rounded text-[10px] font-mono cursor-pointer transition-colors"
+          className="px-1.5 py-0.5 hover:bg-white/5 hover:text-white rounded text-[10px] font-mono cursor-pointer transition-colors whitespace-nowrap"
         >
           1:1
+        </button>
+        <button
+          title={selectedDeviceIds.length > 0 ? 'Zoom to Fit Selection (Shift+1)' : 'Zoom to Fit Topology (Shift+1)'}
+          onClick={handleFitView}
+          className="p-1 hover:bg-white/5 hover:text-white rounded text-slate-300 cursor-pointer transition-colors"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
         </button>
       </div>
     </div>

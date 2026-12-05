@@ -99,38 +99,47 @@ export function handleConfigGlobalCommand(
       }
 
       const resolved = normalizeInterfaceName(ifNameRaw, config.interfaces);
-      if (!resolved) {
-        // If it's a subinterface like Gi0/0.10, create it if parent exists
+      if (!resolved || !config.interfaces[resolved]) {
+        // If it's a subinterface like Gi0/0.10, resolve parent name and create it
         if (ifNameRaw.includes('.')) {
-          config.interfaces[ifNameRaw] = {
-            name: ifNameRaw,
-            mac: config.interfaces[ifNameRaw.split('.')[0]]?.mac || '00:1c:b1:00:00:01',
-            status: 'up',
-            speed: 1000,
-            mode: 'routed',
-          };
-          onConfigChange(config);
+          const [parentRaw, subNum] = ifNameRaw.split('.', 2);
+          const resolvedParent = normalizeInterfaceName(parentRaw, config.interfaces) || parentRaw;
+          const subName = subNum ? `${resolvedParent}.${subNum}` : (resolved || ifNameRaw);
+          if (!config.interfaces[subName]) {
+            config.interfaces[subName] = {
+              name: subName,
+              mac: config.interfaces[resolvedParent]?.mac || '00:1c:b1:00:00:01',
+              status: 'up',
+              speed: 1000,
+              mode: 'routed',
+            };
+            onConfigChange(config);
+          }
           newSession.mode = 'config-subif';
-          newSession.currentInterface = ifNameRaw;
+          newSession.currentInterface = subName;
           return { output: '', newSession };
         }
-        // If SVI like Vlan10
-        if (ifNameRaw.toLowerCase().startsWith('vlan')) {
-          config.interfaces[ifNameRaw] = {
-            name: ifNameRaw,
-            mac: '00:1c:b1:sv:00:01',
-            status: 'up',
-            speed: 1000,
-            mode: 'routed',
-          };
-          onConfigChange(config);
+        // If SVI like Vlan10 / vlan 10
+        if (lowerRaw.startsWith('vlan')) {
+          const vid = lowerRaw.replace(/^vlan/, '');
+          const sviName = vid ? `Vlan${vid}` : (resolved || ifNameRaw);
+          if (!config.interfaces[sviName]) {
+            config.interfaces[sviName] = {
+              name: sviName,
+              mac: '00:1c:b1:sv:00:01',
+              status: 'up',
+              speed: 1000,
+              mode: 'routed',
+            };
+            onConfigChange(config);
+          }
           newSession.mode = 'config-if';
-          newSession.currentInterface = ifNameRaw;
+          newSession.currentInterface = sviName;
           return { output: '', newSession };
         }
         // If GRE Tunnel like Tunnel0 or Tu0
-        if (ifNameRaw.toLowerCase().startsWith('tu') || ifNameRaw.toLowerCase().startsWith('tunnel')) {
-          const tuNum = ifNameRaw.toLowerCase().replace(/^(tunnel|tu)/, '');
+        if (lowerRaw.startsWith('tu') || lowerRaw.startsWith('tunnel')) {
+          const tuNum = lowerRaw.replace(/^(tunnel|tu)/, '');
           const tuName = `Tunnel${tuNum || '0'}`;
           if (!config.interfaces[tuName]) {
             config.interfaces[tuName] = {
@@ -584,6 +593,142 @@ export function handleConfigGlobalCommand(
         output: 'The name for the keys will be: ' + (config.hostname || 'Router') + `\n% The key-pair has been generated. Key size: ${bits} bits.\n% SSH 2.0 has been enabled`,
         newSession,
       };
+    }
+
+    // crypto isakmp policy <priority>
+    if (cmd === 'crypto' && tokens[1] === 'isakmp' && tokens[2] === 'policy') {
+      const prio = parseInt(tokens[3], 10);
+      if (isNaN(prio) || prio < 1 || prio > 10000) {
+        return { output: '% Incomplete command. Syntax: crypto isakmp policy <1-10000>', newSession };
+      }
+      if (!config.ipsec) config.ipsec = {};
+      if (!config.ipsec.isakmpPolicies) config.ipsec.isakmpPolicies = [];
+      if (!config.ipsec.isakmpPolicies.some((p) => p.priority === prio)) {
+        config.ipsec.isakmpPolicies.push({
+          priority: prio,
+          encryption: 'aes',
+          hash: 'sha',
+          group: 2,
+          auth: 'pre-share',
+          lifetime: 86400,
+        });
+      }
+      newSession.mode = 'config-isakmp';
+      newSession.currentIsakmpPriority = prio;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+
+    // crypto isakmp key <psk> address <peer-ip>
+    if (cmd === 'crypto' && tokens[1] === 'isakmp' && tokens[2] === 'key') {
+      const psk = tokens[3];
+      const addrIdx = tokens.indexOf('address');
+      const peerIp = addrIdx !== -1 ? tokens[addrIdx + 1] : tokens[4];
+      if (!psk || !peerIp || !isValidIp(peerIp)) {
+        return { output: '% Incomplete command. Syntax: crypto isakmp key <key-string> address <peer-ip>', newSession };
+      }
+      if (!config.ipsec) config.ipsec = {};
+      if (!config.ipsec.preSharedKeys) config.ipsec.preSharedKeys = {};
+      config.ipsec.preSharedKeys[peerIp] = psk;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+
+    // crypto ipsec transform-set <name> <cipher> [auth]
+    if (cmd === 'crypto' && tokens[1] === 'ipsec' && tokens[2] === 'transform-set') {
+      const tName = tokens[3];
+      const cipher = tokens[4] || 'esp-aes';
+      const auth = tokens[5] || 'esp-sha-hmac';
+      if (!tName) {
+        return { output: '% Incomplete command. Syntax: crypto ipsec transform-set <name> <esp-aes> <esp-sha-hmac>', newSession };
+      }
+      if (!config.ipsec) config.ipsec = {};
+      if (!config.ipsec.transformSets) config.ipsec.transformSets = {};
+      config.ipsec.transformSets[tName] = { name: tName, espCipher: cipher, espAuth: auth };
+      newSession.mode = 'config-transform';
+      newSession.currentTransformSet = tName;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+
+    // crypto map <name> <seq> ipsec-isakmp
+    if (cmd === 'crypto' && tokens[1] === 'map') {
+      const mapName = tokens[2];
+      const seq = parseInt(tokens[3], 10);
+      if (!mapName || isNaN(seq)) {
+        return { output: '% Incomplete command. Syntax: crypto map <name> <seq> ipsec-isakmp', newSession };
+      }
+      if (!config.ipsec) config.ipsec = {};
+      if (!config.ipsec.cryptoMaps) config.ipsec.cryptoMaps = {};
+      if (!config.ipsec.cryptoMaps[mapName]) {
+        config.ipsec.cryptoMaps[mapName] = {
+          name: mapName,
+          seq,
+          acl: '',
+          peer: '',
+          transformSet: '',
+        };
+      }
+      newSession.mode = 'config-cryptomap';
+      newSession.currentCryptoMap = mapName;
+      newSession.currentCryptoMapSeq = seq;
+      onConfigChange(config);
+      return { output: '% NOTE: This new crypto map will remain disabled until a peer and a valid access list have been configured.', newSession };
+    }
+
+    // ip local pool <name> <start-ip> <end-ip>
+    if (cmd === 'ip' && tokens[1] === 'local' && tokens[2] === 'pool') {
+      const poolName = tokens[3];
+      const startIp = tokens[4];
+      const endIp = tokens[5] || startIp;
+      if (!poolName || !startIp || !isValidIp(startIp)) {
+        return { output: '% Incomplete command. Syntax: ip local pool <name> <start-ip> <end-ip>', newSession };
+      }
+      if (!config.remoteAccessVpn) {
+        config.remoteAccessVpn = {
+          enabled: false,
+          groupName: 'CORP-VPN',
+          poolName,
+          poolStartIp: startIp,
+          poolEndIp: endIp,
+          poolMask: '255.255.255.0',
+          authProtocol: 'ssl-anyconnect',
+          connectedClients: [],
+        };
+      } else {
+        config.remoteAccessVpn.poolName = poolName;
+        config.remoteAccessVpn.poolStartIp = startIp;
+        config.remoteAccessVpn.poolEndIp = endIp;
+      }
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+
+    // crypto vpn remote-access group <name>  OR  tunnel-group <name> type remote-access
+    if (
+      (cmd === 'crypto' && tokens[1] === 'vpn' && tokens[2] === 'remote-access') ||
+      (cmd === 'tunnel-group' && tokens[2] === 'type')
+    ) {
+      const groupName = cmd === 'tunnel-group' ? tokens[1] : (tokens[4] || tokens[3] || 'CORP-VPN');
+      if (!config.remoteAccessVpn) {
+        config.remoteAccessVpn = {
+          enabled: true,
+          groupName,
+          poolName: 'VPN-POOL',
+          poolStartIp: '172.16.99.10',
+          poolEndIp: '172.16.99.50',
+          poolMask: '255.255.255.0',
+          authProtocol: 'ssl-anyconnect',
+          connectedClients: [],
+        };
+      } else {
+        config.remoteAccessVpn.groupName = groupName;
+        config.remoteAccessVpn.enabled = true;
+      }
+      newSession.mode = 'config-vpn-group';
+      newSession.currentVpnGroup = groupName;
+      onConfigChange(config);
+      return { output: '', newSession };
     }
 
     // username <name> privilege <n> secret <pwd>

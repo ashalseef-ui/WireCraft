@@ -42,6 +42,7 @@ import { Tooltip } from './Tooltip';
 import { WireCraftLogo } from './WireCraftLogo';
 import { BlastRadiusImpact } from '../engine/cliEngine';
 import { ArchitecturePattern } from '../utils/topologyAutoArchitect';
+import { LAB_SCENARIOS } from '../data/labs';
 
 interface TopBarProps {
   canUndo: boolean;
@@ -164,7 +165,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [activeDropdown]);
 
   return (
-    <header className="h-10 bg-slate-950/95 backdrop-blur-xl border-b border-white/10 px-3 flex items-center justify-between select-none z-30 shrink-0 gap-4">
+    <header className="h-10 bg-slate-950/95 backdrop-blur-xl border-b border-white/10 px-3 flex items-center justify-between select-none z-40 shrink-0 gap-4">
       <input
         type="file"
         ref={fileInputRef}
@@ -204,7 +205,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* ZONE 2: CATEGORIZED DROPDOWN ACTION HUBS */}
-      <nav className="flex items-center gap-1.5 shrink-0 overflow-x-auto no-scrollbar">
+      <nav className="flex items-center gap-1.5 shrink-0">
         {/* Hub 1: File & Workspace */}
         <div className="relative dropdown-container">
           <button
@@ -705,11 +706,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               >
                 <BookOpen className="w-4 h-4 text-indigo-400 shrink-0" />
                 <div className="flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">Guided Practice Labs</span>
-                    <span className="text-[10px] font-mono text-slate-400">10 Scenarios</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">Learning Sim & Labs</span>
+                    <span className="text-[10px] font-mono text-slate-400 tabular-nums whitespace-nowrap">
+                      {LAB_SCENARIOS.length} Topics
+                    </span>
                   </div>
-                  <div className="text-[10px] text-slate-400">Real-time rubric grading</div>
+                  <div className="text-[10px] text-slate-400">
+                    Step-by-step routing, VPN & rubric grading
+                  </div>
                 </div>
               </button>
 

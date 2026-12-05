@@ -66,6 +66,12 @@ export function generateRunningConfig(device: Device, showSecrets = false): stri
     if (iface.ipHelperAddress) {
       lines.push(` ip helper-address ${iface.ipHelperAddress}`);
     }
+    if (iface.tunnelSource) lines.push(` tunnel source ${iface.tunnelSource}`);
+    if (iface.tunnelDestination) lines.push(` tunnel destination ${iface.tunnelDestination}`);
+    if (iface.tunnelMode) lines.push(` tunnel mode ${iface.tunnelMode.toLowerCase()}`);
+    if (iface.ipsecCryptoMap) {
+      lines.push(` crypto map ${iface.ipsecCryptoMap}`);
+    }
     if (iface.status === 'down') {
       lines.push(' shutdown');
     } else {
@@ -121,6 +127,41 @@ export function generateRunningConfig(device: Device, showSecrets = false): stri
     c.bgp.networks.forEach((b) => {
       lines.push(` network ${b.network} mask ${b.mask}`);
     });
+    lines.push('!');
+  }
+
+  // IPsec Site-to-Site VPN
+  if (c.ipsec) {
+    (c.ipsec.isakmpPolicies || []).forEach((p) => {
+      lines.push(`crypto isakmp policy ${p.priority}`);
+      lines.push(` encr ${p.encryption}`);
+      lines.push(` hash ${p.hash}`);
+      lines.push(` authentication ${p.auth}`);
+      lines.push(` group ${p.group}`);
+    });
+    Object.entries(c.ipsec.preSharedKeys || {}).forEach(([peer, key]) => {
+      lines.push(`crypto isakmp key ${showSecrets ? key : '******'} address ${peer}`);
+    });
+    Object.values(c.ipsec.transformSets || {}).forEach((ts) => {
+      lines.push(`crypto ipsec transform-set ${ts.name} ${ts.espCipher} ${ts.espAuth}`);
+    });
+    Object.values(c.ipsec.cryptoMaps || {}).forEach((cm) => {
+      lines.push(`crypto map ${cm.name} ${cm.seq} ipsec-isakmp`);
+      if (cm.peer) lines.push(` set peer ${cm.peer}`);
+      if (cm.transformSet) lines.push(` set transform-set ${cm.transformSet}`);
+      if (cm.acl) lines.push(` match address ${cm.acl}`);
+    });
+    lines.push('!');
+  }
+
+  // Remote Access VPN
+  if (c.remoteAccessVpn) {
+    const ra = c.remoteAccessVpn;
+    lines.push(`ip local pool ${ra.poolName} ${ra.poolStartIp} ${ra.poolEndIp}`);
+    lines.push(`crypto vpn remote-access group ${ra.groupName}`);
+    lines.push(` vpn-pool ${ra.poolName} ${ra.poolStartIp} ${ra.poolEndIp}`);
+    lines.push(` auth-protocol ${ra.authProtocol || 'ssl-anyconnect'}`);
+    if (ra.enabled) lines.push(' enable');
     lines.push('!');
   }
 

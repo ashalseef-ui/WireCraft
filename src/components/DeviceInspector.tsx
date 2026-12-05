@@ -85,6 +85,11 @@ export const DeviceInspector: React.FC<DeviceInspectorProps> = ({
   const [activeTab, setActiveTab] = useState<'physical' | 'cli' | 'config' | 'desktop' | 'services' | 'stacking' | 'protocols'>(
     (windowState.activeTab as any) || (spec.supportsCli ? 'cli' : spec.supportsDesktop ? 'desktop' : 'physical')
   );
+  useEffect(() => {
+    if (windowState.activeTab) {
+      setActiveTab(windowState.activeTab as any);
+    }
+  }, [windowState.activeTab]);
   const [selectedPhysicalPort, setSelectedPhysicalPort] = useState<string | null>(null);
 
   // Dragging window state

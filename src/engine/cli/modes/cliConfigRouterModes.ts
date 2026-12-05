@@ -321,6 +321,10 @@ export function handleConfigRouterModes(
       onConfigChange(config);
       return { output: '', newSession };
     }
+    if ((cmd === 'vlan' || cmd === 'interface' || cmd === 'int') && executeCommand) {
+      const nextSess: CliSession = { ...session, mode: 'config', currentVlan: undefined };
+      return executeCommand(line, device, allDevices, nextSess, onConfigChange, allLinks);
+    }
     if (cmd === 'do') {
       if (executeCommand) return executeCommand(
         tokens.slice(1).join(' '),
@@ -431,6 +435,139 @@ export function handleConfigRouterModes(
         { ...session, mode: 'priv' },
         onConfigChange
       );
+    }
+    return { output: `% Invalid input detected at '^' marker.`, newSession };
+  }
+
+  // ISAKMP POLICY CONFIG MODE (config-isakmp)
+  if (session.mode === 'config-isakmp') {
+    const prio = session.currentIsakmpPriority || 10;
+    if (!config.ipsec) config.ipsec = {};
+    if (!config.ipsec.isakmpPolicies) config.ipsec.isakmpPolicies = [];
+    let policy = config.ipsec.isakmpPolicies.find((p) => p.priority === prio);
+    if (!policy) {
+      policy = { priority: prio, encryption: 'aes', hash: 'sha', group: 2, auth: 'pre-share', lifetime: 86400 };
+      config.ipsec.isakmpPolicies.push(policy);
+    }
+
+    if (cmd === 'encryption' || cmd === 'encr') {
+      policy.encryption = tokens[1] || 'aes';
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'hash') {
+      policy.hash = tokens[1] || 'sha';
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'authentication' || cmd === 'auth') {
+      policy.auth = tokens[1] || 'pre-share';
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'group') {
+      policy.group = parseInt(tokens[1], 10) || 2;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'lifetime') {
+      policy.lifetime = parseInt(tokens[1], 10) || 86400;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'do' && executeCommand) {
+      return executeCommand(tokens.slice(1).join(' '), device, allDevices, { ...session, mode: 'priv' }, onConfigChange, allLinks);
+    }
+    return { output: `% Invalid input detected at '^' marker.`, newSession };
+  }
+
+  // IPSEC TRANSFORM-SET CONFIG MODE (config-transform)
+  if (session.mode === 'config-transform') {
+    if (cmd === 'mode') {
+      return { output: '', newSession };
+    }
+    if (cmd === 'do' && executeCommand) {
+      return executeCommand(tokens.slice(1).join(' '), device, allDevices, { ...session, mode: 'priv' }, onConfigChange, allLinks);
+    }
+    return { output: `% Invalid input detected at '^' marker.`, newSession };
+  }
+
+  // CRYPTO MAP CONFIG MODE (config-cryptomap)
+  if (session.mode === 'config-cryptomap') {
+    const mapName = session.currentCryptoMap;
+    if (!mapName || !config.ipsec?.cryptoMaps?.[mapName]) {
+      newSession.mode = 'config';
+      return { output: '% Crypto map not active.', newSession };
+    }
+    const cmap = config.ipsec.cryptoMaps[mapName];
+
+    if (cmd === 'set' && tokens[1] === 'peer') {
+      const peerIp = tokens[2];
+      if (!peerIp || !isValidIp(peerIp)) return { output: '% Invalid peer IP address.', newSession };
+      cmap.peer = peerIp;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'set' && tokens[1] === 'transform-set') {
+      const tName = tokens[2];
+      if (!tName) return { output: '% Incomplete command. Syntax: set transform-set <name>', newSession };
+      cmap.transformSet = tName;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'match' && tokens[1] === 'address') {
+      const aclId = tokens[2];
+      if (!aclId) return { output: '% Incomplete command. Syntax: match address <acl-name-or-number>', newSession };
+      cmap.acl = aclId;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'do' && executeCommand) {
+      return executeCommand(tokens.slice(1).join(' '), device, allDevices, { ...session, mode: 'priv' }, onConfigChange, allLinks);
+    }
+    return { output: `% Invalid input detected at '^' marker.`, newSession };
+  }
+
+  // REMOTE ACCESS VPN GROUP CONFIG MODE (config-vpn-group)
+  if (session.mode === 'config-vpn-group') {
+    if (!config.remoteAccessVpn) {
+      config.remoteAccessVpn = {
+        enabled: true,
+        groupName: session.currentVpnGroup || 'CORP-VPN',
+        poolName: 'VPN-POOL',
+        poolStartIp: '172.16.99.10',
+        poolEndIp: '172.16.99.50',
+        poolMask: '255.255.255.0',
+        authProtocol: 'ssl-anyconnect',
+        connectedClients: [],
+      };
+    }
+    const vpn = config.remoteAccessVpn;
+
+    if (cmd === 'vpn-pool' || cmd === 'address-pool') {
+      if (tokens[1]) vpn.poolName = tokens[1];
+      if (tokens[2] && isValidIp(tokens[2])) vpn.poolStartIp = tokens[2];
+      if (tokens[3] && isValidIp(tokens[3])) vpn.poolEndIp = tokens[3];
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'split-tunnel-acl') {
+      vpn.splitTunnelAcl = tokens[1] || 'SPLIT-ACL';
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'auth-protocol' || cmd === 'protocol') {
+      vpn.authProtocol = tokens[1]?.toLowerCase().includes('ike') ? 'ikev2' : 'ssl-anyconnect';
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'enable' || cmd === 'no' && tokens[1] === 'shutdown') {
+      vpn.enabled = true;
+      onConfigChange(config);
+      return { output: '', newSession };
+    }
+    if (cmd === 'do' && executeCommand) {
+      return executeCommand(tokens.slice(1).join(' '), device, allDevices, { ...session, mode: 'priv' }, onConfigChange, allLinks);
     }
     return { output: `% Invalid input detected at '^' marker.`, newSession };
   }

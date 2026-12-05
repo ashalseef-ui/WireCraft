@@ -5,6 +5,7 @@ import { getLiveMacTable, getLiveArpTable, normalizeInterfaceName } from "./cliU
 import { maskToCidr, getNetworkAddress } from "../../utils/ipUtils";
 import { calculateStp, calculatePvst } from "../stpEngine";
 import { computeOspf, formatNeighborTable } from "../ospfEngine";
+import { computeIpsecSessions } from "../protocols/ipsecEngine";
 
 export function handleShowCommands(
   tokens: string[],
@@ -450,24 +451,51 @@ export function handleShowCommands(
     }
   }
 
-  // show crypto isakmp sa / show crypto ipsec sa / show crypto session
-  if (sub.startsWith('crypto')) {
+  // show crypto isakmp sa / show crypto ipsec sa / show crypto session / show vpn-sessiondb
+  if (sub.startsWith('crypto') || sub.startsWith('vpn-sessiondb')) {
+    const sessionsByDev = computeIpsecSessions(allDevices);
+    const devSessions = sessionsByDev[device.id] || [];
+
     if (sub.includes('isakmp')) {
       let out = 'IPv4 Crypto ISAKMP SA\n';
       out += 'dst             src             state          conn-id status\n';
-      out += '198.51.100.2    198.51.100.1    QM_IDLE           1001 ACTIVE\n';
+      if (devSessions.length === 0) {
+        out += '(No active ISAKMP SAs configured or peer unreachable)';
+      } else {
+        devSessions.forEach((s, idx) => {
+          out += `${s.remoteGatewayIp.padEnd(15)} ${s.localGatewayIp.padEnd(15)} ${s.state === 'UP-ACTIVE' ? 'QM_IDLE       ' : 'MM_NO_STATE   '} ${String(1001 + idx).padEnd(7)} ${s.state === 'UP-ACTIVE' ? 'ACTIVE' : 'INACTIVE'}\n`;
+        });
+      }
       return { output: out.trimEnd(), newSession: session };
     }
 
-    if (sub.includes('ipsec') || sub.includes('session')) {
+    if (sub.includes('ipsec') || sub.includes('session') || sub.startsWith('vpn-sessiondb')) {
       let out = 'Crypto session current status\n';
-      out += 'Interface: GigabitEthernet0/0\n';
-      out += 'Session status: UP-ACTIVE\n';
-      out += 'Peer: 198.51.100.2 port 500\n';
-      out += '  IKEv1 SA: local 198.51.100.1/500 remote 198.51.100.2/500 Active\n';
-      out += '  IPSEC FLOW: permit ip 192.168.10.0/255.255.255.0 192.168.20.0/255.255.255.0\n';
-      out += '    Active SAs: 2, origin: crypto map (SPI Inbound: 0x3bf7a01c, Outbound: 0x7c91e02f)\n';
-      out += '    Encrypted: 48 packets, Decrypted: 48 packets, Digest errors: 0\n';
+      if (devSessions.length === 0 && (!device.config.remoteAccessVpn?.connectedClients || device.config.remoteAccessVpn.connectedClients.length === 0)) {
+        out += 'No active Site-to-Site IPsec or Remote Access VPN sessions.';
+        return { output: out, newSession: session };
+      }
+
+      for (const s of devSessions) {
+        const appliedIface = Object.values(device.config.interfaces || {}).find((i) => i.ipsecCryptoMap);
+        out += `Interface: ${appliedIface?.name || 'unassigned'}\n`;
+        out += `Session status: ${s.state}\n`;
+        out += `Peer: ${s.remoteGatewayIp} port 500\n`;
+        out += `  IKEv1 SA: local ${s.localGatewayIp}/500 remote ${s.remoteGatewayIp}/500 ${s.state === 'UP-ACTIVE' ? 'Active' : 'Down'}\n`;
+        out += `  Transform: ${s.cipher} / ${s.hash}\n`;
+        out += `    Active SAs: 2, origin: crypto map (SPI In: ${s.spiInbound}, Out: ${s.spiOutbound})\n\n`;
+      }
+
+      if (device.config.remoteAccessVpn?.enabled) {
+        const ra = device.config.remoteAccessVpn;
+        const clients = ra.connectedClients || [];
+        out += `Remote Access VPN Group: ${ra.groupName} (${ra.authProtocol || 'ssl-anyconnect'})\n`;
+        out += `Address Pool: ${ra.poolName} (${ra.poolStartIp} - ${ra.poolEndIp})\n`;
+        out += `Connected Clients: ${clients.length}\n`;
+        clients.forEach((c) => {
+          out += `  User: ${c.username.padEnd(14)} Virtual IP: ${c.assignedIp.padEnd(15)} Public IP: ${c.publicIp}\n`;
+        });
+      }
       return { output: out.trimEnd(), newSession: session };
     }
   }
